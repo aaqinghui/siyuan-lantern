@@ -1,0 +1,24 @@
+[Unit]
+Description=Private Lantern Distribution backend, activated by its proxy
+StopWhenUnneeded=yes
+RequiresMountsFor=/var/lib/lantern-oci
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=lantern-oci
+StateDirectoryMode=0700
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+Environment=GOMAXPROCS=2
+Environment=GOMEMLIMIT=64MiB
+ExecStart=/opt/lantern-oci/registry serve /opt/lantern-oci/registry.yaml
+ExecStartPost=/usr/bin/python3 -I -B /opt/lantern-oci/registry_ready.py
+TimeoutStartSec=20s
+TimeoutStopSec=15s

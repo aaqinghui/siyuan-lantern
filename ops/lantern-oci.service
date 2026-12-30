@@ -1,0 +1,19 @@
+[Unit]
+Description=On-demand proxy for the private Lantern OCI repository
+Requires=lantern-oci.socket lantern-oci-store.service
+After=lantern-oci.socket lantern-oci-store.service
+JoinsNamespaceOf=lantern-oci-store.service
+
+[Service]
+Type=notify
+DynamicUser=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=16 --exit-idle-time=30s 127.0.0.1:5000
+TimeoutStartSec=30s
+TimeoutStopSec=10s

@@ -148,9 +148,87 @@ class Github:
                     "--deny-self-hosted-runners",
                 )
 
-    def pending(self, current, quarantine=()):
+    def receipt_count(self, receipt):
+        # The preparation and promotion sign the same bytes, using different
+        # workflows. Count every page. Only a positive, complete listing plus
+        # a verified preparation can establish that it is the sole signature.
+        pages = parse_json(
+            run(
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "--paginate",
+                "--slurp",
+                "repos/"
+                + REPO
+                + "/attestations/sha256:"
+                + sha(receipt)
+                + "?per_page=100",
+            )
+        )
+        require(isinstance(pages, list) and pages, "missing attestation listing")
+        count = 0
+        for page in pages:
+            entries = page.get("attestations") if isinstance(page, dict) else None
+            require(
+                isinstance(entries, list) and entries, "incomplete attestation listing"
+            )
+            for entry in entries:
+                require(
+                    isinstance(entry, dict)
+                    and entry.get("repository_id") == REPOSITORY_ID
+                    and (entry.get("bundle") or entry.get("bundle_url")),
+                    "unidentified attestation",
+                )
+                count += 1
+        return count
+
+    def confirm_unpromoted(self, bundle):
+        meta, _, _, receipt = bundle
+        self.verify(*bundle, promoted=False)
+        require(self.receipt_count(receipt) == 1, "promotion present or ambiguous")
+        # Never retire an in-flight, successful, inaccessible or ambiguous run.
+        runs = self.api(
+            "actions/workflows/promote.yml/runs?event=release&per_page=100&head_sha="
+            + meta["commit"]
+        )
+        rows = runs["workflow_runs"]
+        require(
+            type(runs["total_count"]) is int
+            and runs["total_count"] == len(rows)
+            and all(
+                r["head_sha"] == meta["commit"]
+                and r["event"] == "release"
+                and r["status"] == "completed"
+                and r["conclusion"] in ("failure", "cancelled", "skipped", "timed_out")
+                for r in rows
+            ),
+            "promotion activity requires investigation",
+        )
+        # Read the exact prepared commit, never the moving main branch.
+        policy = parse_json(
+            run(
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "-H",
+                "Accept: application/vnd.github.raw+json",
+                "repos/"
+                + REPO
+                + "/contents/review/compatibility.json?ref="
+                + meta["commit"],
+            )
+        )
+        check_compatibility(policy, meta["version"], meta["previous"])
+        require(self.receipt_count(receipt) == 1, "promotion changed during review")
+
+    def pending(self, current, quarantine=(), skipped=None):
         # Pick the next stable version, never ignore a missing intermediate release.
         candidates = []
+        skipped = skipped or {}
+        seen_ids, seen_versions = set(), set()
         for page in range(1, 11):
             rows = self.api("releases?per_page=100&page=" + str(page))
             for row in rows:
@@ -160,8 +238,28 @@ class Github:
                         v = version(tag[1:])
                     except Refuse:
                         continue
-                    if v > version(current) and row["id"] not in quarantine:
-                        candidates.append((v, row["id"]))
+                    rid = row["id"]
+                    require(
+                        type(rid) is int
+                        and rid > 0
+                        and rid not in seen_ids
+                        and v not in seen_versions,
+                        "ambiguous release queue",
+                    )
+                    seen_ids.add(rid)
+                    seen_versions.add(v)
+                    if str(rid) in skipped:
+                        require(
+                            skipped[str(rid)]["version"] == tag[1:],
+                            "skipped tag changed",
+                        )
+                        continue
+                    require(
+                        not any(r["version"] == tag[1:] for r in skipped.values()),
+                        "skipped release ID changed",
+                    )
+                    if v > version(current) and rid not in quarantine:
+                        candidates.append((v, rid))
             if len(rows) < 100:
                 break
         else:
@@ -170,32 +268,74 @@ class Github:
 
 
 def production_receipt():
+    from release_check import check_approved_run, OWNER_ID
+
+    env = os.environ
     require(
-        os.environ.get("GITHUB_REPOSITORY") == REPO
-        and os.environ.get("GITHUB_EVENT_NAME") == "release",
-        "wrong event",
+        env.get("GITHUB_REPOSITORY") == REPO
+        and env.get("GITHUB_REPOSITORY_ID")
+        == env.get("EXPECTED_REPOSITORY_ID")
+        == str(REPOSITORY_ID)
+        and env.get("GITHUB_EVENT_NAME") == "release"
+        and env.get("GITHUB_REF_PROTECTED") == "true"
+        and env.get("GITHUB_ACTOR")
+        == env.get("GITHUB_TRIGGERING_ACTOR")
+        == REPO.split("/")[0],
+        "wrong event, actor, or protection",
     )
-    event = parse_json(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    event = parse_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
     release = event["release"]
     require(
-        event["action"] in ("published", "released")
+        event["action"] == "published"
         and release["draft"] is False
         and release["prerelease"] is False
         and event["repository"]["full_name"] == REPO
-        and event["repository"]["id"] == int(os.environ["EXPECTED_REPOSITORY_ID"]),
-        "not a stable release event",
+        and event["repository"]["id"] == REPOSITORY_ID
+        and event.get("sender", {}).get("id") == OWNER_ID
+        and event["repository"].get("owner", {}).get("id") == OWNER_ID,
+        "not an owner-published stable release",
     )
     gh = Github()
     args = gh.fetch(release["id"])
     meta = args[0]
     require(
-        meta["commit"] == os.environ["GITHUB_SHA"]
-        and os.environ["GITHUB_REF"] == "refs/tags/v" + meta["version"]
+        meta["commit"] == env["GITHUB_SHA"]
+        and env["GITHUB_REF"] == "refs/tags/v" + meta["version"]
         and release["tag_name"] == "v" + meta["version"],
         "event/commit mismatch",
     )
+    require(
+        check_approved_run(lambda path: gh.api(path.lstrip("/")), meta["commit"]),
+        "both trusted main CI jobs must have passed",
+    )
     gh.verify(*args, promoted=False)
-    Path(os.environ["RUNNER_TEMP"], "promotion.json").write_bytes(args[-1])
+    count = gh.receipt_count(args[-1])
+    if count > 1:
+        # A rerun can accept an already verified promotion, never blindly sign again.
+        gh.verify(*args)
+        sign = False
+    else:
+        require(count == 1, "missing preparation proof")
+        Path(env["RUNNER_TEMP"], "promotion.json").write_bytes(args[-1])
+        sign = True
+    with Path(env["GITHUB_OUTPUT"]).open("a") as stream:
+        stream.write("sign=" + str(sign).lower() + "\n")
+
+
+def check_compatibility(policy, v, previous):
+    require(
+        policy["previous"] == previous
+        and policy["migration"] == "none"
+        and policy["data"] == 1
+        and policy["content"] == 1
+        and policy["rules"] == 3
+        and policy["protocol"] == "1.4"
+        and isinstance(policy["sameContractClients"], list)
+        and v in policy["sameContractClients"]
+        and previous in policy["sameContractClients"]
+        and version(previous) < version(v),
+        "a reviewed protocol or data migration is required",
+    )
 
 
 def assemble():
@@ -213,17 +353,7 @@ def assemble():
     require(re.fullmatch(COMMIT, commit), "invalid commit")
     compatibility = parse_json(Path("review/compatibility.json").read_bytes())
     previous = compatibility["previous"]
-    require(
-        compatibility["migration"] == "none"
-        and compatibility["data"] == 1
-        and compatibility["content"] == 1
-        and compatibility["rules"] == 3
-        and compatibility["protocol"] == "1.4"
-        and v in compatibility["sameContractClients"]
-        and previous in compatibility["sameContractClients"],
-        "a reviewed protocol or data migration is required",
-    )
-    require(version(previous) < version(v), "predecessor must be older")
+    check_compatibility(compatibility, v, previous)
     # This job never receives the private publisher's credential.
     from push_image import records
     from registry import digest, index_bytes
@@ -324,6 +454,13 @@ def verify_candidate(release_id, expected_commit, *, draft):
         and args[0]["version"] == parse_json(local.read_bytes())["version"],
         "wrong candidate commit or version",
     )
+    if draft:
+        from release_check import authorized_environment
+
+        require(
+            authorized_environment(lambda path: gh.api(path.lstrip("/")), "production"),
+            "automatic production environment not ready",
+        )
     gh.verify(*args, promoted=not draft)
     return sha(args[-1])
 

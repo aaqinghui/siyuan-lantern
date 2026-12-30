@@ -71,6 +71,42 @@ def file_hash(path):
     return h.hexdigest()
 
 
+def memory_headroom(available, rollup):
+    """Estimate only the private anonymous pages of the one process to be stopped."""
+    # MemAvailable already accounts for reclaimable cache. VmRSS also contains
+    # shared and file-backed pages. Subtract all non-anonymous RSS from the
+    # private total for a conservative lower bound; never credit another unit.
+    private = 0
+    if rollup:
+        try:
+            sizes = {}
+            for name in ("Rss", "Anonymous", "Private_Clean", "Private_Dirty"):
+                hits = re.findall(r"(?m)^" + name + r":[ \t]+([0-9]+)[ \t]+kB$", rollup)
+                if len(hits) != 1:
+                    raise ValueError("invalid smaps rollup")
+                sizes[name] = int(hits[0]) * 1024
+            rss = sizes["Rss"]
+            anon = sizes["Anonymous"]
+            unique = sizes["Private_Clean"] + sizes["Private_Dirty"]
+            if max(anon, unique) <= rss:
+                private = max(0, unique - (rss - anon))
+        except ValueError:
+            pass
+    credit = min(private, 160 * MIB)
+    return credit, available >= 192 * MIB and available + credit >= 416 * MIB
+
+
+def check_memory(pid):
+    mem = Path("/proc/meminfo").read_text()
+    available = int(re.search(r"(?m)^MemAvailable:\s+([0-9]+)\s+kB$", mem)[1]) * 1024
+    try:
+        rollup = Path("/proc", str(pid), "smaps_rollup").read_text()
+    except OSError:
+        rollup = None
+    _, admitted = memory_headroom(available, rollup)
+    require(admitted, "insufficient memory headroom")
+
+
 def archive_point(point, target):
     require(
         point.is_file() and not point.is_symlink() and point.stat().st_size > 0,
@@ -235,23 +271,7 @@ class Host:
             and ARCHIVE.stat().st_dev != BACKUPS.stat().st_dev,
             "independent backup mount required",
         )
-        available = (
-            int(
-                re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())[
-                    1
-                ]
-            )
-            * 1024
-        )
-        proc = Path("/proc", str(pid))
-        resident = (
-            int(re.search(r"VmRSS:\s+(\d+)", (proc / "status").read_text())[1]) * 1024
-        )
-        require(
-            available + min(resident, 160 * MIB) >= 416 * MIB
-            and available >= 192 * MIB,
-            "insufficient memory headroom",
-        )
+        check_memory(pid)
         used = int(local(["/usr/bin/du", "-sb", str(DATA)]).split()[0])
         for path in (DATA, GUARD, BACKUPS, ARCHIVE, Path("/var/lib/lantern-update")):
             require(
@@ -268,6 +288,10 @@ class Host:
         self.image(target)
         self.rollback_capable(current)
         self.rollback_capable(target)
+        # Pulling can wake the registry or consume page cache. Sample again
+        # before isolation and reject if the running predecessor changed.
+        require(self.assert_running(current) == pid, "predecessor changed during pull")
+        check_memory(pid)
 
     def isolate(self):
         require(

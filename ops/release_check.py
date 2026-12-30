@@ -19,7 +19,7 @@ ENVIRONMENTS = ("private-package", "release-draft", "production")
 
 
 def get(path):
-    # No credential inspection, mutation, secret-listing or registry requests.
+    # Read-only settings and metadata, no secret values or registry requests.
     p = subprocess.run(
         [
             "gh",
@@ -62,17 +62,31 @@ def source_match(api, commit):
     return True
 
 
-def environment_ok(view, policy):
-    rules = [r for r in view["protection_rules"] if r["type"] == "required_reviewers"]
-    if len(rules) != 1 or rules[0].get("prevent_self_review") is not False:
-        return False
-    people = rules[0]["reviewers"]
+def environment_ok(view, policy, *, automatic=False, secret_count=None):
+    protection = view["protection_rules"]
+    if automatic:
+        # The tag policy is the only gate in the credential-free production
+        # environment. Approval stays on the private build and public draft.
+        if (
+            type(secret_count) is not int
+            or secret_count != 0
+            or any(rule["type"] != "branch_policy" for rule in protection)
+        ):
+            return False
+    else:
+        rules = [r for r in protection if r["type"] == "required_reviewers"]
+        if len(rules) != 1 or rules[0].get("prevent_self_review") is not False:
+            return False
+        people = rules[0]["reviewers"]
+        if not (
+            len(people) == 1
+            and people[0]["type"] == "User"
+            and people[0]["reviewer"]["id"] == OWNER_ID
+        ):
+            return False
     policies = policy["branch_policies"]
     return (
-        len(people) == 1
-        and people[0]["type"] == "User"
-        and people[0]["reviewer"]["id"] == OWNER_ID
-        and view["deployment_branch_policy"]
+        view["deployment_branch_policy"]
         == {
             "protected_branches": False,
             "custom_branch_policies": True,
@@ -82,6 +96,17 @@ def environment_ok(view, policy):
         and policies[0]["name"] == "v*"
         and view.get("can_admins_bypass") is not True
     )
+
+
+def authorized_environment(api, name):
+    path = "/environments/" + name
+    view = api(path)
+    policy = api(path + "/deployment-branch-policies")
+    if name == "production":
+        # This API returns metadata only. Do not request, print or store secret values.
+        count = api(path + "/secrets?per_page=1")["total_count"]
+        return environment_ok(view, policy, automatic=True, secret_count=count)
+    return environment_ok(view, policy)
 
 
 def rules_ok(rulesets):
@@ -118,6 +143,7 @@ def rules_ok(rulesets):
                 or pr["require_code_owner_review"]
                 or pr["require_last_push_approval"]
                 or pr.get("required_reviewers")
+                or pr.get("required_review_thread_resolution") is not True
                 or not checks["strict_required_status_checks_policy"]
                 or {
                     (r["context"], r["integration_id"])
@@ -160,20 +186,23 @@ def check_approved_run(api, commit):
     ):
         return False
     jobs = api("/actions/runs/" + str(latest["id"]) + "/jobs")["jobs"]
-    return (
-        len(jobs) == 2
-        and {r["name"] for r in jobs} == CONTEXTS
-        and all(
-            r["head_sha"] == commit
-            and r["conclusion"] == "success"
-            and any(
-                s["name"].startswith("Run bash ops/native.sh ")
-                and s["conclusion"] == "success"
-                for s in r["steps"]
-            )
-            for r in jobs
-        )
-    )
+    if len(jobs) != 2 or {row["name"] for row in jobs} != CONTEXTS:
+        return False
+    for row in jobs:
+        arch = "amd64" if "amd64" in row["name"] else "arm64"
+        runner = "ubuntu-24.04" if arch == "amd64" else "ubuntu-24.04-arm"
+        if (
+            row["head_sha"] != commit
+            or row["conclusion"] != "success"
+            or row["labels"] != [runner]
+        ):
+            return False
+        for name in ("Run bash ops/check.sh", f'Run bash ops/native.sh "{arch}"'):
+            if [
+                step["conclusion"] for step in row["steps"] if step["name"] == name
+            ] != ["success"]:
+                return False
+    return True
 
 
 def check(commit, api=get):
@@ -252,13 +281,7 @@ def check(commit, api=get):
     inspect("immutable_releases", lambda: api("/immutable-releases")["enabled"] is True)
     inspect("version_tag_unused", unused_tag)
     for env in ENVIRONMENTS:
-        path = "/environments/" + env
-        inspect(
-            env,
-            lambda p=path: environment_ok(
-                api(p), api(p + "/deployment-branch-policies")
-            ),
-        )
+        inspect(env, lambda name=env: authorized_environment(api, name))
     inspect(
         "release_switch",
         lambda: (

@@ -1,0 +1,15 @@
+[Unit]
+Description=Private Lantern OCI socket for the existing HTTPS gateway
+
+[Socket]
+ListenStream=/run/lantern-oci-gateway/registry.sock
+SocketUser=root
+SocketGroup=lantern-oci-client
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+RemoveOnStop=yes
+Backlog=32
+
+[Install]
+WantedBy=sockets.target

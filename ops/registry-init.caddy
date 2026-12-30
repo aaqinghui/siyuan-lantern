@@ -1,0 +1,17 @@
+# Temporary bootstrap only. Remove this handler and reload before releasing.
+@initialize {
+	method PUT
+	path /v2/siyuan-lantern-runtime/manifests/private-check-v1
+}
+handle @initialize {
+	basic_auth bcrypt lantern-oci {
+		lantern-publisher {$LANTERN_PUBLISH_HASH}
+	}
+	reverse_proxy unix//run/lantern-oci-gateway/registry.sock {
+		transport http {
+			keepalive off
+			response_header_timeout 60s
+		}
+		header_up -Authorization
+	}
+}

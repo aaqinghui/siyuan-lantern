@@ -41,6 +41,37 @@ class Preflight(TestCase):
             profile["environment"]["reviewers"], [{"type": "User", "id": OWNER_ID}]
         )
 
+    def test_production_only_is_automatic_when_empty_and_tag_bound(self):
+        prod = {**self.env, "protection_rules": [{"type": "branch_policy"}]}
+        self.assertTrue(
+            environment_ok(prod, self.policy, automatic=True, secret_count=0)
+        )
+        for count in (None, 1, False, -1):
+            self.assertFalse(
+                environment_ok(prod, self.policy, automatic=True, secret_count=count)
+            )
+        self.assertFalse(environment_ok(prod, self.policy))
+        for rule in ("required_reviewers", "wait_timer", "custom"):
+            blocked = {**prod, "protection_rules": [{"type": rule}]}
+            self.assertFalse(
+                environment_ok(blocked, self.policy, automatic=True, secret_count=0)
+            )
+        branches = {
+            "total_count": 1,
+            "branch_policies": [{"name": "v*", "type": "branch"}],
+        }
+        self.assertFalse(environment_ok(prod, branches, automatic=True, secret_count=0))
+
+    def test_unresolved_discussions_must_block_main(self):
+        for enabled in (False, None):
+            rules = copy.deepcopy(self.rules)
+            params = rules[0]["rules"][2]["parameters"]
+            if enabled is None:
+                params.pop("required_review_thread_resolution")
+            else:
+                params["required_review_thread_resolution"] = enabled
+            self.assertFalse(rules_ok(rules))
+
     def test_sole_owner_needs_approval_without_self_review_lockout(self):
         self.assertTrue(environment_ok(self.env, self.policy))
         for changed in (
@@ -110,11 +141,13 @@ class Preflight(TestCase):
             if path.startswith("/rulesets/"):
                 return self.rules[int(path[-1]) - 1]
             if path.startswith("/environments/"):
-                return (
-                    self.policy
-                    if path.endswith("/deployment-branch-policies")
-                    else self.env
-                )
+                if path.endswith("/deployment-branch-policies"):
+                    return self.policy
+                if path == "/environments/production/secrets?per_page=1":
+                    return {"total_count": 0}
+                if path == "/environments/production":
+                    return {**self.env, "protection_rules": [{"type": "branch_policy"}]}
+                return self.env
             if path == "/actions/permissions":
                 return {"enabled": True, "allowed_actions": "all"}
             if path == "/actions/permissions/workflow":
@@ -147,11 +180,20 @@ class Preflight(TestCase):
                             "name": n,
                             "conclusion": "success",
                             "head_sha": SHA,
+                            "labels": [
+                                "ubuntu-24.04" if "amd64" in n else "ubuntu-24.04-arm"
+                            ],
                             "steps": [
                                 {
-                                    "name": 'Run bash ops/native.sh "platform"',
+                                    "name": "Run bash ops/check.sh",
                                     "conclusion": "success",
-                                }
+                                },
+                                {
+                                    "name": 'Run bash ops/native.sh "amd64"'
+                                    if "amd64" in n
+                                    else 'Run bash ops/native.sh "arm64"',
+                                    "conclusion": "success",
+                                },
                             ],
                         }
                         for n in CONTEXTS

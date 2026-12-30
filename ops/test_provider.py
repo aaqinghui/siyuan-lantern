@@ -22,7 +22,7 @@ from push_image import join, stage
 class ProviderTests(TestCase):
     def test_pending_is_ordered_no_prereleases(self):
         sample = [
-            dict(tag_name="v" + x, draft=False, prerelease=False, id=i)
+            dict(tag_name="v" + x, draft=False, prerelease=False, id=i + 1)
             for i, x in enumerate(
                 ["1.5.1", "1.4.9", "1.4.2", "1.4.3", "1.5.6-rc.1", "1.4.1"]
             )
@@ -30,7 +30,7 @@ class ProviderTests(TestCase):
         sample[2]["prerelease"] = True
         hub = Github()
         with patch.object(hub, "api", return_value=sample):
-            self.assertEqual(hub.pending("1.4.1"), 3)
+            self.assertEqual(hub.pending("1.4.1"), 4)
             self.assertIsNone(hub.pending("1.6.0"))
 
     def test_private_index_and_stable_attestation(self):
@@ -54,7 +54,12 @@ class ProviderTests(TestCase):
                     "GITHUB_SHA": SHA,
                     "GITHUB_EVENT_NAME": "release",
                     "GITHUB_EVENT_PATH": str(d / "event.json"),
-                    "EXPECTED_REPOSITORY_ID": "77",
+                    "EXPECTED_REPOSITORY_ID": str(REPOSITORY_ID),
+                    "GITHUB_REPOSITORY_ID": str(REPOSITORY_ID),
+                    "GITHUB_REF_PROTECTED": "true",
+                    "GITHUB_ACTOR": "aaqinghui",
+                    "GITHUB_TRIGGERING_ACTOR": "aaqinghui",
+                    "GITHUB_OUTPUT": str(d / "out"),
                 }
                 with patch.dict(os.environ, env):
                     os.environ.pop("GITHUB_ACTIONS", None)
@@ -98,7 +103,12 @@ class ProviderTests(TestCase):
                             {
                                 "action": "published",
                                 "release": remote,
-                                "repository": {"full_name": REPO, "id": 77},
+                                "sender": {"id": 152708106},
+                                "repository": {
+                                    "full_name": REPO,
+                                    "id": REPOSITORY_ID,
+                                    "owner": {"id": 152708106},
+                                },
                             }
                         )
                     )
@@ -108,6 +118,38 @@ class ProviderTests(TestCase):
                         if args[1:3] == ("release", "view"):
                             return b"101"
 
+                        if args[-1].endswith("/environments/production"):
+                            return canonical(
+                                {
+                                    "protection_rules": [{"type": "branch_policy"}],
+                                    "deployment_branch_policy": {
+                                        "protected_branches": False,
+                                        "custom_branch_policies": True,
+                                    },
+                                }
+                            )
+                        if args[-1].endswith("/deployment-branch-policies"):
+                            return canonical(
+                                {
+                                    "total_count": 1,
+                                    "branch_policies": [{"type": "tag", "name": "v*"}],
+                                }
+                            )
+                        if args[-1].endswith("/production/secrets?per_page=1"):
+                            return canonical({"total_count": 0})
+                        if "--slurp" in args:
+                            return canonical(
+                                [
+                                    {
+                                        "attestations": [
+                                            {
+                                                "repository_id": REPOSITORY_ID,
+                                                "bundle_url": "https://example.invalid/bundle",
+                                            }
+                                        ]
+                                    }
+                                ]
+                            )
                         if args[1] == "attestation":
                             verified.append(
                                 (
@@ -150,7 +192,11 @@ class ProviderTests(TestCase):
                         remote.update(
                             draft=False, immutable=True, published_at="fixture"
                         )
-                        production_receipt()
+                        with patch(
+                            "release_check.check_approved_run", return_value=True
+                        ):
+                            production_receipt()
+                        self.assertEqual((d / "out").read_text(), "sign=true\n")
                         self.assertEqual(
                             (d / "draft-assets.json").read_bytes(),
                             (d / "promotion.json").read_bytes(),

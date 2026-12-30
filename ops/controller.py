@@ -106,6 +106,148 @@ def _confirmed_base(state, active):
     return {"version": active["version"], "sha256": row["package"]}
 
 
+def _skips(state):
+    records = state.get("unpromoted_skips", {})
+    require(isinstance(records, dict), "invalid release exclusion journal")
+    for key, r in records.items():
+        require(
+            isinstance(r, dict)
+            and r.get("action") == "skip-unpromoted"
+            and type(r.get("release_id")) is int
+            and str(r["release_id"]) == key
+            and r["release_id"] > 0
+            and type(r.get("approved_at")) is int
+            and re.fullmatch(COMMIT, r.get("commit", ""))
+            and all(
+                re.fullmatch(SHA, r.get(name, ""))
+                for name in (
+                    "receipt_sha256",
+                    "active_receipt",
+                    "evidence_sha256",
+                    "state_sha256",
+                )
+            )
+            and version(r["previous"]) < version(r["version"]),
+            "invalid release exclusion",
+        )
+    return records
+
+
+def _next_release(gh, state):
+    active = state["active"]
+    rejected = state.get("quarantined", [])
+    skipped = _skips(state)
+    if skipped:
+        return gh.pending(active["version"], rejected, skipped)
+    return gh.pending(active["version"], rejected)
+
+
+def skip_plan(gh, host, state, release_id):
+    """No writes. Never classify an error while verifying as a missing promotion."""
+    require(
+        state.get("phase") in ("settled", "withdrawn")
+        and not state.get("pending")
+        and not state.get("rollback")
+        and type(release_id) is int
+        and release_id > 0,
+        "only an unused next release may be reviewed",
+    )
+    active = state["active"]
+    verify_local_release(active)
+    _confirmed_base(state, active)
+    require(
+        active["release"] != release_id
+        and release_id not in state.get("quarantined", [])
+        and str(release_id) not in _skips(state)
+        and _next_release(gh, state) == release_id,
+        "not the first pending stable release",
+    )
+    current = gh.fetch(active["release"])
+    gh.verify(*current)
+    require(
+        sha(current[-1]) == active["receipt"]
+        and current[0]["version"] == active["version"]
+        and current[0]["images"]["amd64"] == active["image"],
+        "active release identity changed",
+    )
+    bundle = gh.fetch(release_id)
+    meta = bundle[0]
+    key = sha(bundle[-1])
+    require(
+        meta["contract"] == active["contract"] == CONTRACT
+        and meta["data"] == active["data"] == 1
+        and meta["previous"] == active["version"]
+        and version(meta["version"]) > version(active["version"])
+        and re.fullmatch(COMMIT, meta["commit"]),
+        "skip would lose a required transition",
+    )
+    # store_targets is journaled with switching, before isolation or startup.
+    for table in ("store_targets", "store_seen"):
+        for receipt, row in state.get(table, {}).items():
+            require(
+                receipt != key
+                and row["release"] != release_id
+                and row["version"] != meta["version"]
+                and row["commit"] != meta["commit"],
+                "previously attempted or visible release",
+            )
+    for row in (active, state.get("prior")):
+        if row:
+            require(
+                row["release"] != release_id
+                and row["receipt"] != key
+                and row["version"] != meta["version"],
+                "previously active release",
+            )
+    require(key not in state.get("withdrawn_releases", {}), "withdrawn release")
+    host.evidence(_current_point(state)["backup_sha256"])
+    host.healthy(active["image"])
+    host.business(active["image"])
+    gh.confirm_unpromoted(bundle)
+    require(_next_release(gh, state) == release_id, "release queue changed")
+    return {
+        "action": "skip-unpromoted",
+        "state_sha256": sha(canonical(state)),
+        "active_receipt": active["receipt"],
+        "release_id": release_id,
+        "version": meta["version"],
+        "previous": meta["previous"],
+        "commit": meta["commit"],
+        "receipt_sha256": key,
+    }
+
+
+def skip_reviewed(gh, host, state, save, path, now=None):
+    info = path.lstat()
+    require(
+        stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+        "unsafe skip review permissions",
+    )
+    entry = parse_json(path.read_bytes())
+    require(
+        entry.get("action") == "skip-unpromoted"
+        and entry.get("state_sha256") == sha(canonical(state))
+        and type(entry.get("approved_at")) is int
+        and re.fullmatch(SHA, entry.get("evidence_sha256", "")),
+        "skip review missing",
+    )
+    plan = skip_plan(gh, host, state, entry.get("release_id"))
+    now = time.time() if now is None else now
+    require(
+        set(entry) == set(plan) | {"approved_at", "evidence_sha256"}
+        and all(entry[name] == value for name, value in plan.items())
+        and 0 <= now - entry["approved_at"] <= 600,
+        "expired or changed skip review",
+    )
+    fresh = {
+        **state,
+        "unpromoted_skips": {**_skips(state), str(entry["release_id"]): entry},
+    }
+    save(fresh)
+    state.update(fresh)
+    return "unpromoted release excluded by review; predecessor unchanged"
+
+
 def _from_settled(gh, host, state, save, requested=None):
     # Persist the read-only phase before any provider call. A queued release must
     # never cause an unverified, withdrawn or substituted current package to be skipped.
@@ -118,11 +260,12 @@ def _from_settled(gh, host, state, save, requested=None):
         "active release not reverified",
     )
     _confirmed_base(state, active)
-    if requested is None:
-        requested = gh.pending(active["version"], state.get("quarantined", []))
+    automatic = requested is None
+    if automatic:
+        requested = _next_release(gh, state)
     if requested is None or requested == active["release"]:
         return result
-    return _apply(gh, host, state, save, requested)
+    return _apply(gh, host, state, save, requested, queue_checked=automatic)
 
 
 def reconcile(gh, host, state, save, release_id, adopt=False, retry_store=False):
@@ -131,20 +274,40 @@ def reconcile(gh, host, state, save, release_id, adopt=False, retry_store=False)
     return _apply(gh, host, state, save, release_id, adopt, retry_store)
 
 
-def _apply(gh, host, state, save, release_id, adopt=False, retry_store=False):
+def _apply(
+    gh,
+    host,
+    state,
+    save,
+    release_id,
+    adopt=False,
+    retry_store=False,
+    *,
+    queue_checked=False,
+):
     require(
         state.get("phase")
         in {"settled", "healthy", "publishing", "verifying", "adopt", "withdrawn"},
         "interrupted deployment requires inspection",
     )
     require(
-        release_id not in state.get("quarantined", []),
+        release_id not in state.get("quarantined", [])
+        and str(release_id) not in _skips(state),
         "quarantined release cannot be selected",
     )
     args = gh.fetch(release_id)
     meta, raw, package, receipt = args
     gh.verify(*args)
     v = meta["version"]
+    require(
+        not any(
+            v == r["version"]
+            or meta["commit"] == r["commit"]
+            or sha(receipt) == r["receipt_sha256"]
+            for r in _skips(state).values()
+        ),
+        "reviewed release identity cannot be reused",
+    )
     target = meta["images"]["amd64"]
     key = sha(receipt)
     action = {
@@ -192,6 +355,10 @@ def _apply(gh, host, state, save, release_id, adopt=False, retry_store=False):
         if "store_previous" in prior_binding:
             binding["store_previous"] = prior_binding["store_previous"]
     if old and version(v) > version(old["version"]):
+        require(
+            queue_checked or _next_release(gh, state) == release_id,
+            "earlier stable release requires review",
+        )
         if state["phase"] == "withdrawn":
             record = retired.get(old["receipt"])
             require(
@@ -727,9 +894,10 @@ def poll(gh, host, state, save):
         return _from_settled(gh, host, state, save)
     if current == "withdrawn":
         active = state["active"]
-        release_id = gh.pending(active["version"], state.get("quarantined", []))
+        release_id = _next_release(gh, state)
         if release_id is None:
             return "withdrawn release blocked; awaiting a higher stable release"
+        return _apply(gh, host, state, save, release_id, queue_checked=True)
     else:
         require(
             current in ("publishing", "healthy", "verifying"),
@@ -757,8 +925,10 @@ def main():
             "ack-rollback",
             "ack-withdrawal",
             "retry-store",
+            "skip-unpromoted",
         ),
     )
+    group.add_argument("--plan-skip", type=int, metavar="RELEASE_ID")
     group.add_argument("--review-status", action="store_true")
     group.add_argument(
         "--plan-first",
@@ -822,6 +992,22 @@ def main():
             require(
                 gh.api("")["id"] == cfg["repository_id"], "repository identity changed"
             )
+        if args.plan_skip is not None or args.recover == "skip-unpromoted":
+            require(not GATE.exists(), "maintenance marker must be reviewed")
+            state = load_state()
+            if args.plan_skip is not None:
+                print(
+                    canonical(skip_plan(gh, host, state, args.plan_skip))
+                    .decode()
+                    .strip()
+                )
+            else:
+                print(
+                    skip_reviewed(
+                        gh, host, state, save, SETTINGS.with_name("recovery.json")
+                    )
+                )
+            return
         if args.recover:
             accept_review(
                 SETTINGS.with_name("recovery.json"),

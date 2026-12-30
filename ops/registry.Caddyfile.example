@@ -14,19 +14,28 @@
 				lantern-publisher {$LANTERN_PUBLISH_HASH}
 				lantern-reader {$LANTERN_READ_HASH}
 			}
-			reverse_proxy {$LANTERN_OCI_UPSTREAM} {
+			reverse_proxy unix//run/lantern-oci-gateway/registry.sock {
+				transport http {
+					keepalive off
+					response_header_timeout 60s
+				}
 				header_up -Authorization
 			}
 		}
+		# Insert the separate initialization handle here only during provisioning.
 		@write {
 			method POST PUT
-			path_regexp writePath ^/v2/siyuan-lantern-runtime/(blobs/uploads/[a-zA-Z0-9_-]*|manifests/(private-check-v1|(native-|reviewed-)[a-f0-9]{64}))$
+			path_regexp writePath ^/v2/siyuan-lantern-runtime/(blobs/uploads/[a-zA-Z0-9_-]*|manifests/(native-|reviewed-)[a-f0-9]{64})$
 		}
 		handle @write {
 			basic_auth bcrypt lantern-oci {
 				lantern-publisher {$LANTERN_PUBLISH_HASH}
 			}
-			reverse_proxy {$LANTERN_OCI_UPSTREAM} {
+			reverse_proxy unix//run/lantern-oci-gateway/registry.sock {
+				transport http {
+					keepalive off
+					response_header_timeout 60s
+				}
 				header_up -Authorization
 			}
 		}

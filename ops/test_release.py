@@ -135,6 +135,9 @@ class Hub:
         self.checks = 0
         self.changed = False
 
+    def pending(self, current, quarantine=(), skipped=None):
+        return {PREVIOUS: 101, V: 102}.get(current)
+
     def fetch(self, rid):
         if rid == 90:
             return prior_fixture()
