@@ -1,0 +1,6 @@
+{
+  "repository_id": 0,
+  "public_url": "https://lantern.example.invalid/",
+  "proxy_ip": "192.0.2.2",
+  "hermes_container": "replace-with-local-market-helper"
+}

@@ -1,0 +1,32 @@
+[Unit]
+Description=Verify and apply a signed Lantern release
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+RequiresMountsFor=/srv/lantern/data /srv/lantern/guard /srv/lantern/backups /mnt/lantern-recovery
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=GH_CONFIG_DIR=/etc/lantern-update/gh
+Environment=DOCKER_CONFIG=/etc/lantern-update/docker
+Environment=GH_PROMPT_DISABLED=1
+Environment=GH_NO_UPDATE_NOTIFIER=1
+Environment=HOME=/var/lib/lantern-update
+WorkingDirectory=/opt/lantern-update
+ExecStart=/usr/bin/python3 -I -B /opt/lantern-update/controller.py
+TimeoutStartSec=45min
+StateDirectory=lantern-update
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/lantern-update /srv/lantern/gate /mnt/lantern-recovery
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

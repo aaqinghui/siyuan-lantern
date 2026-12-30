@@ -1,0 +1,5 @@
+{
+  "origin": "https://market.example.invalid",
+  "read_credential": "/run/credentials/market-read",
+  "first_listing": null
+}

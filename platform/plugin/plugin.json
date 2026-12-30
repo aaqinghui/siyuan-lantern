@@ -1,0 +1,22 @@
+{
+  "name": "siyuan-lantern",
+  "author": "aaqinghui",
+  "version": "0.5.2",
+  "url": "https://github.com/aaqinghui/siyuan-lantern",
+  "minAppVersion": "3.8.12",
+  "backends": ["darwin", "linux"],
+  "frontends": ["desktop"],
+  "disabledInPublish": true,
+  "displayName": {
+    "default": "Lantern",
+    "zh-CN": "灯台发布"
+  },
+  "description": {
+    "default": "Publish reviewed SiYuan documents to a self-hosted Lantern server.",
+    "zh-CN": "从思源选择文档、审阅并发送到自管的灯台平台。"
+  },
+  "readme": {
+    "default": "README.md"
+  },
+  "keywords": ["发布", "分享", "灯台"]
+}

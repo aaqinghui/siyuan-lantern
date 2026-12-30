@@ -1,0 +1,12 @@
+# Only the reviewed application, notices and one target-specific musl loader.
+FROM scratch
+COPY --chown=10001:10001 volumes/ /
+COPY lib/ /lib/
+COPY lantern /app/lantern
+COPY dist/admin/ /app/dist/admin/
+COPY reader/ /app/reader/
+COPY NOTICE-go.txt NOTICE-ui.txt NOTICE-musl.txt NOTICE-musl-zig.txt NOTICE-zig.txt NOTICE-project.txt /licenses/
+WORKDIR /app
+ENV DATA_DIR=/data GUARD_DIR=/guard BACKUP_DIR=/backups LISTEN=0.0.0.0:8844
+USER 10001:10001
+ENTRYPOINT ["/app/lantern"]

@@ -1,0 +1,404 @@
+{
+  "version": "0.5.2",
+  "baseline": "0.5.1 @ 82be8322a57fa6b66f26c8338733f1a9760bfb2214acb7ab36480f02cf1bf74e",
+  "authority": "aaqinghui 有权授权的自有部分采用 MIT。第三方组件、声明和编译器支持材料保留原条款。",
+  "custodian": "aaqinghui",
+  "notice": "自有部分见 ../LICENSE，第三方范围见 MATERIALS.md 与各自声明。",
+  "files": {
+    ".dockerignore": {
+      "fromSnapshot": "f6a03e0a1530a4e6952843f34011a80e42dcac7080a10aea6f87e5985aec730f"
+    },
+    ".gitignore": {
+      "fromSnapshot": "09c57f4ba01253821e2fe21269a1b4b3cc28583d78e5b528034ae5c136d25ed5"
+    },
+    "ACCEPTANCE.md": {
+      "fromSnapshot": "a8d666603a2c5762d745fdc7233b872b4acfac9f7fb9bcad506aa002884cff49"
+    },
+    "Dockerfile": {
+      "fromSnapshot": "150f8d29c7d1db8e518a5bd69198ba797cffd0635ebe8df025df8ab30abf2dfb"
+    },
+    "LICENSE": {
+      "record": "项目根 MIT 许可的逐字副本，供单独平台源码和 Docker 构建上下文使用。",
+      "terms": "MIT，仅涉及 aaqinghui 有权授权的自有部分",
+      "notice": "LICENSE",
+      "lockedHash": "da094ce117315f12396e28e4eefd13509b1cea53c85df4c10340ce5edc87379e"
+    },
+    "MATERIALS.md": {
+      "fromSnapshot": "8df4acaa6d2f666383162da759344991482dea38edac8991b1ae5a7758a5e92e"
+    },
+    "README.md": {
+      "fromSnapshot": "6462b44818c551cb39a7b99275b78a99c6e3141f35ffdb1d8c102958226b0ec7"
+    },
+    "admin/index.html": {
+      "fromSnapshot": "457a90e2062bc296955ce521f7907e5c3df822c734d0a7c345a49914b74b56c2"
+    },
+    "admin/src/App.vue": {
+      "fromSnapshot": "c09d9d1c923d41ad8862ea6606c2eff3e47b1699bf3d855b30d8b51cbbf094b9"
+    },
+    "admin/src/Devices.vue": {
+      "fromSnapshot": "f17902143cb9ae016e406b372145d7cf6cf59b9045569be43122884f267cac96"
+    },
+    "admin/src/History.vue": {
+      "fromSnapshot": "f186e23b9cf6cab3621f77620d4cc19f916a57de3ee9b1cd6fc4de809a56d880"
+    },
+    "admin/src/Login.vue": {
+      "fromSnapshot": "faa951f57b1c9d772a3df01f32abded858db68b9b2a3baa939206d6f95313646"
+    },
+    "admin/src/Maintenance.vue": {
+      "fromSnapshot": "31ff1870a279567952d48f65abafc5a38408ef65c74bcbadaef179d2e67d97ea"
+    },
+    "admin/src/PolicyFields.vue": {
+      "fromSnapshot": "005b4013696de4488d323e021173f6bed17a294471181b5f89ecc9e0fa645248"
+    },
+    "admin/src/Site.vue": {
+      "fromSnapshot": "58878a7b1443496f5caa5a67a199be751360269c1828d5e5a65aff4b70a76ad7"
+    },
+    "admin/src/main.ts": {
+      "fromSnapshot": "7b31f276633240b93ef38871aebbf353ee5f698a2c5d306152b4b7a48181f214"
+    },
+    "admin/src/service.ts": {
+      "fromSnapshot": "d49d745c1ad851c06bf0d4e3fe4e73aff2ff9318fa347764baf6e310de824b41"
+    },
+    "admin/src/style.css": {
+      "fromSnapshot": "55ffd5fb7728c9d77ddb4cdd72d4a178af3732120613a9895c83bb22e9ac4bc5"
+    },
+    "asset_stream_test.go": {
+      "record": "本轮新增，只使用合成附件，核对读取、完整性、分段停读、备份和撤回。"
+    },
+    "auth.go": {
+      "fromSnapshot": "d56dc7210fd7f36494d74b003fb1a42b1665f0879a728709927b76ce553df55f"
+    },
+    "automation_test.go": {
+      "fromSnapshot": "7f726698925d2a7646b92875cfae053852b2d211842c7277fecf9a6bb165ff6b"
+    },
+    "backup.go": {
+      "fromSnapshot": "e9ac875cc225f2c9e43ed06a0dad2620d1622bde5614b82feeb6411d093f0f36"
+    },
+    "collection_flow_test.go": {
+      "fromSnapshot": "aaf0d4122a9c313c78c7893dfbff6ac68586cf93c391847955d9a0ae56fceb3f"
+    },
+    "commands.go": {
+      "fromSnapshot": "f44c4b5bda50cefdc791e0a3e3be53567ff25383c577d9e1606fa5ef1c4babf6"
+    },
+    "compose.yaml": {
+      "fromSnapshot": "06423e92b2915ab92fb75d0853c30ac04136abfa2bb1934a9b05d794ef0f9828"
+    },
+    "contract_test.go": {
+      "fromSnapshot": "6c72caf47222348044365b93480efc26264d9411ee06ed338205ccd5ee713db0"
+    },
+    "copy_state.go": {
+      "fromSnapshot": "7c7f65cd7cec8afc4cff70d02ec1c902f5a506171742f982161d849121305499"
+    },
+    "creation.go": {
+      "fromSnapshot": "78a139630c32a92b5db5489f711cb986f7810aa81daacd809a032a12d79d495d"
+    },
+    "deploy/Dockerfile.runtime": {
+      "fromSnapshot": "3a787a871a03acc144c7dd65c3f8a71f88f54c70cdcfbf90a4afd74ee86a2e46"
+    },
+    "domain_test.go": {
+      "fromSnapshot": "0d7e8921be3b470951e912680e0e5530275d9d82ba2990fa527de2cb19372ac6"
+    },
+    "evidence.go": {
+      "fromSnapshot": "4a8b7bc212699fd4dd9ef6a3e79a198bf9dc3108f612df595e04b81d2968bf11"
+    },
+    "followup_matrix_test.go": {
+      "fromSnapshot": "f1f5adabdbca3d093c6f6fe8e60355a99d7972ec39808069ab4744739efcdd24"
+    },
+    "followup_test.go": {
+      "fromSnapshot": "5d6e966aa467842e11f4a6a0534686ccf92bdd893edfbeeed1129eb3828e4675"
+    },
+    "go.mod": {
+      "fromSnapshot": "bb57f2c46f2de919fce397fcb2e61bd71a21804d6bb458b2eaeb123a89deadd5"
+    },
+    "go.sum": {
+      "fromSnapshot": "51f09fbfe8d389ee46904e8d4cf0cca9dbe6d7eca6731d15214b0882b79fe71e"
+    },
+    "http.go": {
+      "fromSnapshot": "5c2be6539c1a60abcee9c4bddced56882ddf520b546bb0af0fb947ed107e907f"
+    },
+    "incremental.go": {
+      "fromSnapshot": "93f5470e4055df73397937e3b9028b4b0fd11eb85be98a8861a2e4636778499a"
+    },
+    "isolation_test.go": {
+      "fromSnapshot": "7681c2e8dcadb056c9ccc2d21b2d02d17f81b676b913a35488096bf1988b0061"
+    },
+    "large_recovery_test.go": {
+      "fromSnapshot": "77b141b3ee8777d4cfc1cb80d6527f6d1090387da2a58dc33f8223f0bcb63651"
+    },
+    "lifecycle.go": {
+      "fromSnapshot": "fd44d2a6518229df79b3b819a87c8b973a06e36833996eacc7b38f76d5356a85"
+    },
+    "load_test.go": {
+      "fromSnapshot": "51244adc116bc0bd1f6e4f79f885d3404f180fcc59af2938040668a753cc1a25"
+    },
+    "main.go": {
+      "fromSnapshot": "40b545f2d047bed04639a0527d3e3b42a63253cd1e250be4807d210318efebed"
+    },
+    "maintenance_jobs.go": {
+      "fromSnapshot": "04d847b3b5dd0a22e267df1f9e2af3bcb28c19ec4e224d238cc7b98ff3c63623"
+    },
+    "maintenance_jobs_test.go": {
+      "fromSnapshot": "ba8df94bb7fc88332e6fc71ea85f024cd3a1856d877afab8885d44c2ee04619b"
+    },
+    "mixed_test.go": {
+      "fromSnapshot": "ed3445a70edbc1e58ffd38ebf0a71f8f42f6da43821e5eefb2cab84455f25d3d"
+    },
+    "model.go": {
+      "fromSnapshot": "7958f7e5d1b137b25a9789369b7290e8cbb10880ec7ecb2ab02e5d69ce5af2ee"
+    },
+    "navigation_test.go": {
+      "fromSnapshot": "d1142ac8b68be9607d45a61ee2f7c4f9a939074b778d1897810ffdb476aff8e7"
+    },
+    "objects.go": {
+      "fromSnapshot": "f1e99b7bf1eb6adb001db74d9ee92a29fd4f166c3f784a224e1931d4bdc95d70"
+    },
+    "observations.go": {
+      "fromSnapshot": "47438525cbe2fd9e4a108953aaf9a002e9f9fdd74e14e43f074f3b2d670367b7"
+    },
+    "package-lock.json": {
+      "fromSnapshot": "57cad7a86f1f9b22e3c8ab430c91c25c0df2e057aa0be0643c305c572a45875b"
+    },
+    "package.json": {
+      "fromSnapshot": "9f1cc8f5171181981883ab833db0b65601b5ba6d1baedca8379b82788e824279"
+    },
+    "page_stream_test.go": {
+      "record": "本轮新增，四读者并发正文、附件损坏与探针路由回归。"
+    },
+    "permits.go": {
+      "fromSnapshot": "f92a98a50facfb450870fbd47b449a2345f1dcf11540b482ae033d83ddc86933"
+    },
+    "plugin/README.md": {
+      "fromSnapshot": "9a1d0fde7c8fc5e2562e7fb5ad97fd85c154832fd9c3e39b6c8f685a79bc8fb2"
+    },
+    "plugin/i18n/en.json": {
+      "fromSnapshot": "108426ff3e1de800185f867684123f5909b5d599b0320ad73104a420e9706cee"
+    },
+    "plugin/i18n/zh-CN.json": {
+      "fromSnapshot": "bc32f70bc90d75eee8ffc801278a1f3896e19bfcbbac4398f6aa75909e68ef01"
+    },
+    "plugin/plugin.json": {
+      "fromSnapshot": "b683eeaad5d5fdee0134f4bef871239da945d452eb9cde70b13db3f73c74e72d"
+    },
+    "plugin/src/client.ts": {
+      "fromSnapshot": "52899df17a64afb8ba4ce9295cd0945d3f15d7cf97a8c71f805d9e765a662f1e"
+    },
+    "plugin/src/deletions.ts": {
+      "fromSnapshot": "a2f561a03a7db071dc757f88b29c2b00e6a5b5ae3a418b86c61f377bf2e4b17c"
+    },
+    "plugin/src/host.d.ts": {
+      "fromSnapshot": "a6fd24abd7cde24da7fe3e283e27da2957cb0c5b95fe5079ddae360b411e5a49"
+    },
+    "plugin/src/index.css": {
+      "fromSnapshot": "d38c653bd4ccfe75057c919a62ae3b21494e5a615a41a94f4ca87f4ef773d8f2"
+    },
+    "plugin/src/index.ts": {
+      "fromSnapshot": "f7ec1bb66eea7fb8e374b53a46ab9e8b01cdd8454cfdf4cbe00bd035d3f2483b"
+    },
+    "plugin/src/new-document.ts": {
+      "fromSnapshot": "efad5df74e64f0e3f9525e9a86c373592b52104e13bcf6941b150f1edfe5ef6f"
+    },
+    "plugin/src/snapshots.ts": {
+      "fromSnapshot": "55d238b5828cc8283ae494da2e8e194a3105e7b6553cafd63e4129d40ef048e6"
+    },
+    "plugin/src/source.ts": {
+      "fromSnapshot": "5510c7b18414209be7d0880649c4ef04bea06d3e5ac563730deeb7a239820c5f"
+    },
+    "pressure_disk_test.go": {
+      "fromSnapshot": "191d21d27cbd14626de8253a961bccd43d8a108ca359d0f2187945f5a26cdcf0"
+    },
+    "pressure_test.go": {
+      "fromSnapshot": "368987f72d458ae64e572b0d0be769c0569edcd671b2f0b0611e5f229f418dfe"
+    },
+    "projection_test.go": {
+      "fromSnapshot": "69b8c9517daea7c2c0d635476e828fc777e97beb1cf7977a5578470efc1b34f9"
+    },
+    "protocol_test.go": {
+      "fromSnapshot": "1a9810251d9bc0f464512035d443e0bbc4533de1eb647634eca8e553695372ac"
+    },
+    "publish.go": {
+      "fromSnapshot": "515c7b24165caa0b17db9c64e6acd96b93369e8994905b21002de9e86da1abd2"
+    },
+    "reader.go": {
+      "fromSnapshot": "5d13ce504415c1e03a7a28eb6a892220157a2b4729e483ede28dc04c8e2fde2e"
+    },
+    "reader/reader.css": {
+      "fromSnapshot": "efe366148f073aa7579c2bb8587dbc83f28dcb6862963d558777f9ca478674f8"
+    },
+    "reader/reader.js": {
+      "fromSnapshot": "89eb6d7faac9676ca5f79b979c4ad61bd55e3d473637215b29ca79175ccd08a7"
+    },
+    "recovery_test.go": {
+      "fromSnapshot": "6b63f8a58add03055481a44e535a254fae0eb1b6cfc82b419b5ffb930a64b57b"
+    },
+    "release_test.go": {
+      "record": "本轮新增，合成小内存、健康和加密恢复点测试。"
+    },
+    "render.go": {
+      "fromSnapshot": "d200e1f742cf27778befc62739e9031086f467b7b9e07034882786b939c87dd4"
+    },
+    "reports.go": {
+      "fromSnapshot": "63fa2ee8764c2a621016a160e39e858b3841fe2c5ba40582d8af5421063b7d86"
+    },
+    "review_regression_test.go": {
+      "fromSnapshot": "9039b1a3605d6b57dede52ab89f03fde9dd89c9e39c58086796b1aa94699abf2"
+    },
+    "scenarios_test.go": {
+      "fromSnapshot": "c9a4730101a272298069562c4db28ba406a56c0ea0b91301cbe3a94ff62a6f47"
+    },
+    "search.go": {
+      "fromSnapshot": "e86691ef794056fb1a428ba0d978e3b0c8dd6e9d8a6f7020911300a9c475651f"
+    },
+    "search_limits_test.go": {
+      "fromSnapshot": "eaf1e0d293d871634dcc22714d05a1c383d722eb9b85ed567604d81867e8947c"
+    },
+    "snapshots.go": {
+      "fromSnapshot": "410535755c0b8fcd1223f9b9b8929577b54d87dfb8fdc0ed5d2dc8df95302cfa"
+    },
+    "store.go": {
+      "fromSnapshot": "3cb02c18a0985ecde24221890e150d7e57dd3ce2042de7e98177a84008650e97"
+    },
+    "store_test.go": {
+      "fromSnapshot": "a7eb013f77d8626b25c235b66891beb846d997b31b85aadbe7b658da5bd869ab"
+    },
+    "tools/application-sources.py": {
+      "fromSnapshot": "06599179267ea1ee68b911879ce87ecf337db8128b769e1ab3610e6c94fcf003"
+    },
+    "tools/audit.mjs": {
+      "fromSnapshot": "6d19e33e8819f9e8ff7f2af403f4631d6f177c5fa1ef87f636f99f559eecb32a"
+    },
+    "tools/audit.test.mjs": {
+      "fromSnapshot": "619831bf7738584756966fafbe4470b377fad29d7aeffb147fefd0e1ec45a910"
+    },
+    "tools/book-flow.mjs": {
+      "fromSnapshot": "d4844aad51806ff46238feff5241440d889590bce760318310b10613005a0802"
+    },
+    "tools/check.mjs": {
+      "fromSnapshot": "6c8199cb96a3f2caf82f4363e482370a73f3c57d725e08a0351be3202a8a6e9e"
+    },
+    "tools/container-smoke.mjs": {
+      "fromSnapshot": "d3011506d3d735d06210c8047a73bc1ed74f21f43dee2d34865fc0d9c24f4036"
+    },
+    "tools/cross-runtime.sh": {
+      "fromSnapshot": "c823084f7227f3e15bce5af188d29282e16a92eb6a7bd6b978e1c437d42b6175"
+    },
+    "tools/deletions.test.mjs": {
+      "fromSnapshot": "65fc705d625d11fcd9b75f32688e9571adc6d4ef2678539969fcd04c73be08d9"
+    },
+    "tools/desktop-cycle.mjs": {
+      "record": "本轮新增，限隔离桌面与合成夹具的安装、禁用、重新启用和重载实测。"
+    },
+    "tools/desktop-flow.mjs": {
+      "fromSnapshot": "b99aa935042bcfb67e253a293f0e6c1071ec649f0b2d70724629219c8337859e"
+    },
+    "tools/desktop-review.mjs": {
+      "fromSnapshot": "da9a9ac51c204d3bd796c49860b3868dc788ded30750f357bb44610511ba19c7"
+    },
+    "tools/desktop.mjs": {
+      "fromSnapshot": "018a05aa27b6fddc89edd8017d7c515362e5a99f8258540538b6d7dea4870784"
+    },
+    "tools/e2e.mjs": {
+      "fromSnapshot": "a00912f48e9e3bd791c0a3a6eb679242319fe8561ee467b848e1dac5b7b3876b"
+    },
+    "tools/host-boundary.mjs": {
+      "fromSnapshot": "5ac3a028be924b6bea080503228088a956564ab62fc73c41d8478579a8b64df7"
+    },
+    "tools/host-fixtures.mjs": {
+      "fromSnapshot": "4669524ef4423ad690a5ac2ba33c5311803469fd135559feff868fc951a02a27"
+    },
+    "tools/journey.mjs": {
+      "fromSnapshot": "ae5b98f26bbe54eaef2d7cb82519c4fed44ec3dabd73b189ab805c214a536251"
+    },
+    "tools/link_audit.py": {
+      "record": "本轮新增，重放实际 LLD 命令并核最终 ELF 及声明边界。"
+    },
+    "tools/mixed.py": {
+      "fromSnapshot": "a0176b1a2ebfdb5b61cebd26225e430922fe76dfa2352e32050b7c9bab51b872"
+    },
+    "tools/network.mjs": {
+      "fromSnapshot": "336f63daf08d71cb9ee5e7028cbcc3fa52eafbe95617eeebf74213e6d7123579"
+    },
+    "tools/notices.go": {
+      "fromSnapshot": "08906595f30410b940dabdba016d42af6f39de578f94a59f77f2ad42cde3ce42"
+    },
+    "tools/plugin.mjs": {
+      "fromSnapshot": "9cb0d1664b27edd23119c2a19e26e29b75331827281c230cc75f1e84073f7ac3"
+    },
+    "tools/runtime.mjs": {
+      "fromSnapshot": "3b8251488f1d698ef184103f81d3a3dfa5db7625f5735fd98b7a8c47b581f0ab"
+    },
+    "tools/runtime_image.py": {
+      "record": "本轮新增，最小运行镜像上下文和实物双向核查。"
+    },
+    "tools/seed-fixture.mjs": {
+      "fromSnapshot": "48cd8b5ef850de06799cb2eb252d056a1b3f6b25471a7d3ee0f49bc6e06e4c96"
+    },
+    "tools/selection-flow.mjs": {
+      "fromSnapshot": "1d6c5963553a4998fe74e3ac3313c5324f30115121ec7537de8ae36c0d5d5f18"
+    },
+    "tools/smoke-package.mjs": {
+      "record": "本轮新增。只读取本地 ZIP，通过宿主替身测试入口、命令、监听和清理。"
+    },
+    "tools/snapshot.py": {
+      "fromSnapshot": "cbaa1e6cfccd26de48ea22e6787413727a1eab2ee1cbec51ec197f0e542c4f5f"
+    },
+    "tools/snapshots.test.mjs": {
+      "fromSnapshot": "dd2b9c751f79ad2154a38dc6d3e03673a973cbf2d23742b46e0550049c4daed4"
+    },
+    "tools/source.test.mjs": {
+      "fromSnapshot": "029ca32bdc03c6d0d388f44dc25923af0ed44cfa8fb40ba1cd6dfb241798f2f5"
+    },
+    "tools/sync.test.mjs": {
+      "fromSnapshot": "1e6b8db3030b0a460679e5dd286a2449d9e3798a152f017b8111b761c76301d4"
+    },
+    "tools/upgrade.mjs": {
+      "fromSnapshot": "390a4eec2c79344691386752551db8d171d17e8a23d3155cf06c8aa1bfd8f03c"
+    },
+    "tools/verify-docs.py": {
+      "fromSnapshot": "56ab6762773b82742fbb099c664326009782d9a8ccdd8e6e8220acc1b237968e"
+    },
+    "tsconfig.json": {
+      "fromSnapshot": "a287503174e90a0087209b0c53d8b6fae89970e2c68273a6ca922bd1b3eb0b22"
+    },
+    "verification/NOTICE-musl-zig.txt": {
+      "record": "Zig 0.15.2 随附 lib/libc/musl/COPYRIGHT 的原始字节。三个宿主工具归档均核对。",
+      "terms": "musl COPYRIGHT 所列项目及文件级许可",
+      "notice": "verification/NOTICE-musl-zig.txt",
+      "custodian": "musl contributors，原文随附",
+      "lockedHash": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    },
+    "verification/NOTICE-musl.txt": {
+      "record": "来自核对过的 musl-1.2.6/COPYRIGHT，原始字节未改动，版本与适用边界见 MATERIALS.md",
+      "terms": "musl COPYRIGHT 逐项条款，整体 MIT",
+      "custodian": "musl 上游，Rich Felker 等署名见原文",
+      "notice": "verification/NOTICE-musl.txt",
+      "source": "https://musl.libc.org/releases/musl-1.2.6.tar.gz",
+      "lockedHash": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"
+    },
+    "verification/NOTICE-zig.txt": {
+      "record": "Zig 0.15.2 官方编译器归档根 LICENSE，三个目标的字节与摘要一致。",
+      "terms": "MIT",
+      "notice": "verification/NOTICE-zig.txt",
+      "custodian": "Zig contributors，见原声明",
+      "lockedHash": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177"
+    },
+    "verification/application-sources.json": {
+      "record": "应用运行时对应源码的原始发布件位置、版本、字节数、完整性及校验记录，未复制源码",
+      "lockedHash": "81af5b01bdd3b399aeaed74b00d9e2651df14e5fb52480dd90d298fe92521ae9",
+      "custodian": "Go Authors、Vue 及各模块上游，作者与声明见 NOTICE-go.txt 和 NOTICE-ui.txt",
+      "terms": "本表仅列来源与摘要，各上游材料按对应原许可处理，不随表转授。",
+      "fromSnapshot": "81af5b01bdd3b399aeaed74b00d9e2651df14e5fb52480dd90d298fe92521ae9"
+    },
+    "verification/origins.json": {
+      "fromSnapshot": "a4e224b906057c39c2e4908fd5992c192f4157c35d5893f1da3fe1ffa83dade8"
+    },
+    "verification/runtime.json": {
+      "record": "Alpine 加载器、Zig 工具及随附 musl 启动代码的摘要与两种权属文本分开登记。",
+      "terms": "登记信息和程序分开，参照 MATERIALS.md",
+      "lockedHash": "1e555e3a217c4df4a2e0be2ad31ecbcd3a5e70b0cf07b39c58634f7549f5078a"
+    },
+    "vite.config.ts": {
+      "fromSnapshot": "e9145bdf9ebc6f698e80fe30186fefce5220f97df8c7376981dd88ae27734501"
+    }
+  },
+  "selfAttribution": "aaqinghui（仅限有权授权的自有部分）"
+}

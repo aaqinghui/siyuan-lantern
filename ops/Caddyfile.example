@@ -1,0 +1,23 @@
+# 按实际域名替换，Caddy 与应用分别挂到专用网络，代理端固定源 IP。
+# 把 /srv/lantern/gate 只读挂到 Caddy 的 /run/lantern-gate，同步核实目录可遍历。
+lantern.example.invalid {
+    @maintenance {
+        file {
+            root /run/lantern-gate
+            try_files /maintenance
+        }
+        not path /readyz /healthz /admin/ /admin/NOTICE-ui.txt /static/reader.css
+    }
+    handle @maintenance {
+        header X-Lantern-Maintenance closed
+        header Cache-Control no-store
+        respond "Maintenance" 503
+    }
+    handle {
+        reverse_proxy lantern-service:8844 {
+            header_up Host {host}
+            header_up X-Forwarded-Proto https
+            header_down Cache-Control "private, no-store, max-age=0"
+        }
+    }
+}

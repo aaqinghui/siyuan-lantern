@@ -1,0 +1,868 @@
+"""Pull-only, replay-safe deployment. Install this controller separately from releases."""
+
+from __future__ import annotations
+from contextlib import contextmanager
+import argparse
+import re
+import time
+import stat
+import fcntl
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from contract import (
+    CONTRACT,
+    SHA,
+    COMMIT,
+    REPO,
+    PLUGIN,
+    Refuse,
+    canonical,
+    parse_json,
+    require,
+    sha,
+    version,
+)
+from github_release import Github
+from host import Host, fsync_dir, GATE
+
+STATE = Path("/var/lib/lantern-update")
+SETTINGS = Path("/etc/lantern-update/host.json")
+
+
+def atomic(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        f.write(canonical(value))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    fsync_dir(path.parent)
+
+
+def _verified_point(point, release):
+    require(
+        isinstance(point, dict)
+        and point.get("receipt") == release["receipt"]
+        and isinstance(point.get("backup_sha256"), str)
+        and re.fullmatch(SHA, point["backup_sha256"])
+        and point["backup_sha256"] == point.get("drill_sha256"),
+        "recovery evidence missing",
+    )
+    return dict(point)
+
+
+def _current_point(state):
+    current = state["active"]
+    # Settled R4 state stored these two values directly on the active installation.
+    point = {
+        "receipt": state.get("recovery_receipt", current["receipt"]),
+        "backup_sha256": state.get("backup_sha256"),
+        "drill_sha256": state.get("drill_sha256"),
+    }
+    return _verified_point(point, current)
+
+
+def _activate_point(point, release):
+    verified = _verified_point(point, release)
+    return {
+        "recovery_receipt": verified["receipt"],
+        "backup_sha256": verified["backup_sha256"],
+        "drill_sha256": verified["drill_sha256"],
+    }
+
+
+def _candidate_point(state):
+    pending = state.get("pending")
+    point = state.get("candidate_recovery")
+    require(
+        pending
+        and isinstance(point, dict)
+        and point.get("receipt") == pending["receipt"],
+        "missing pre-switch recovery point or candidate identity",
+    )
+    return point
+
+
+def _confirmed_base(state, active):
+    key = active["receipt"]
+    row = state.get("store_seen", {}).get(key)
+    target = state.get("store_targets", {}).get(key)
+    require(
+        row
+        and target
+        and row["release"] == active["release"]
+        and row["version"] == active["version"]
+        and re.fullmatch(SHA, row["package"])
+        and all(
+            row[field] == target.get(field)
+            for field in ("release", "version", "package", "commit")
+        ),
+        "no verified market predecessor",
+    )
+    return {"version": active["version"], "sha256": row["package"]}
+
+
+def _from_settled(gh, host, state, save, requested=None):
+    # Persist the read-only phase before any provider call. A queued release must
+    # never cause an unverified, withdrawn or substituted current package to be skipped.
+    active = dict(state["active"])
+    state["phase"] = "verifying"
+    save(state)
+    result = _apply(gh, host, state, save, active["release"])
+    require(
+        state["phase"] == "settled" and state["active"] == active,
+        "active release not reverified",
+    )
+    _confirmed_base(state, active)
+    if requested is None:
+        requested = gh.pending(active["version"], state.get("quarantined", []))
+    if requested is None or requested == active["release"]:
+        return result
+    return _apply(gh, host, state, save, requested)
+
+
+def reconcile(gh, host, state, save, release_id, adopt=False, retry_store=False):
+    if state.get("phase") == "settled" and not adopt:
+        return _from_settled(gh, host, state, save, release_id)
+    return _apply(gh, host, state, save, release_id, adopt, retry_store)
+
+
+def _apply(gh, host, state, save, release_id, adopt=False, retry_store=False):
+    require(
+        state.get("phase")
+        in {"settled", "healthy", "publishing", "verifying", "adopt", "withdrawn"},
+        "interrupted deployment requires inspection",
+    )
+    require(
+        release_id not in state.get("quarantined", []),
+        "quarantined release cannot be selected",
+    )
+    args = gh.fetch(release_id)
+    meta, raw, package, receipt = args
+    gh.verify(*args)
+    v = meta["version"]
+    target = meta["images"]["amd64"]
+    key = sha(receipt)
+    action = {
+        "version": v,
+        "image": target,
+        "release": release_id,
+        "receipt": key,
+        "contract": meta["contract"],
+        "data": meta["data"],
+    }
+
+    def phase(name, **kwargs):
+        state.update(phase=name, **kwargs)
+        save(state)
+
+    # The receipt binds the immutable release ID, tag, commit and all five asset
+    # IDs and digests. A previously seen version can never regain upload authority.
+    observation = {
+        "release": release_id,
+        "version": v,
+        "commit": meta["commit"],
+        "package": meta["sha256"],
+    }
+    retired = state.get("withdrawn_releases", {})
+    if key in retired:
+        require(retired[key]["identity"] == observation, "withdrawn identity changed")
+        return "withdrawn release remains blocked"
+    blocked = [item["identity"]["version"] for item in retired.values()]
+    require(v not in blocked, "withdrawn version cannot be replaced")
+    store_meta = {
+        **meta,
+        "release_id": release_id,
+        "receipt_sha256": key,
+        "withdrawn_versions": blocked,
+    }
+    # Retried and resumed promotions must use the same predecessor as preflight.
+    old = state.get("active")
+    binding = {**observation, "service_previous": meta["previous"]}
+    prior_binding = state.get("store_targets", {}).get(key)
+    if prior_binding is not None:
+        require(
+            all(prior_binding.get(field) == value for field, value in binding.items()),
+            "store binding changed",
+        )
+        if "store_previous" in prior_binding:
+            binding["store_previous"] = prior_binding["store_previous"]
+    if old and version(v) > version(old["version"]):
+        if state["phase"] == "withdrawn":
+            record = retired.get(old["receipt"])
+            require(
+                record
+                and record["identity"] == state["store_seen"].get(old["receipt"])
+                and record["identity"]["version"] == old["version"],
+                "missing reviewed withdrawal",
+            )
+            base = record["store_previous"]
+        else:
+            base = _confirmed_base(state, old)
+        require(binding.get("store_previous", base) == base, "market predecessor drift")
+        binding["store_previous"] = base
+    elif adopt:
+        binding["store_previous"] = None
+    elif "store_previous" not in binding:
+        # Reconstruct an older binding only from an approved withdrawal or an
+        # already verified record, never from a version string in the catalog.
+        predecessor = [
+            (r, entry)
+            for r, entry in state.get("store_seen", {}).items()
+            if entry["version"] == meta["previous"]
+        ]
+        if predecessor:
+            require(len(predecessor) == 1, "ambiguous previous release")
+            identity, entry = predecessor[0]
+            binding["store_previous"] = (
+                retired[identity]["store_previous"]
+                if identity in retired
+                else {"version": entry["version"], "sha256": entry["package"]}
+            )
+    if "store_previous" in binding:
+        store_meta["store_previous"] = binding["store_previous"]
+    seen = state.get("store_seen", {})
+    require(
+        isinstance(seen, dict) and (key not in seen or seen[key] == observation),
+        "invalid market observation",
+    )
+    for observed_key, row in seen.items():
+        require(
+            observed_key == key
+            or (row["release"] != release_id and row["version"] != v),
+            "changed market identity",
+        )
+
+    def remember():
+        state.setdefault("store_seen", {})[key] = observation
+
+    if adopt:
+        require(state == {"phase": "adopt"}, "cannot adopt twice")
+    else:
+        if version(v) < version(old["version"]):
+            return "older release ignored"
+        if v == old["version"]:
+            require(old == action, "same version with changed identity")
+            if prior_binding != binding:
+                # Upgrade an R3 unresolved state only after authenticating its exact release.
+                state.setdefault("store_targets", {})[key] = binding
+                save(state)
+        else:
+            require(
+                state["phase"] in ("settled", "withdrawn")
+                and meta["previous"] == old["version"]
+                and old["data"] == meta["data"] == 1
+                and old["contract"] == meta["contract"] == CONTRACT,
+                "missing transition or incompatible rollback",
+            )
+    state.setdefault("store_targets", {})[key] = binding
+    if adopt or v != old["version"]:
+        previous = target if adopt else old["image"]
+        host.preflight(previous, target)
+        host.healthy(previous)
+        try:
+            status = host.market(
+                store_meta, package, "verify" if key in seen else "preflight"
+            )
+            if status == "verified":
+                remember()
+            require(
+                (status == "absent" and key not in seen)
+                or (adopt and status == "verified"),
+                "plugin visible before service transition",
+            )
+        except Exception:
+            if not adopt:
+                # Visibility changed between the first check and candidate preflight.
+                phase("verifying" if state["phase"] == "settled" else state["phase"])
+            raise
+        phase(
+            "switching",
+            pending=action,
+            rollback=None if adopt else old,
+            rollback_recovery=None if adopt else _current_point(state),
+            candidate_recovery={
+                "receipt": key,
+                "backup_sha256": None,
+                "drill_sha256": None,
+            },
+        )
+        started = False
+        host.isolate()
+        try:
+            host.stop(previous)
+            host.inspect(previous)
+            digest = host.checkpoint(previous)
+            require(re.fullmatch(SHA, digest), "invalid checkpoint reference")
+            phase(
+                "checkpoint",
+                candidate_recovery={**_candidate_point(state), "backup_sha256": digest},
+            )
+            require(
+                host.rehearse(previous, target, digest) == digest,
+                "independent restore failed",
+            )
+            phase(
+                "drilled",
+                candidate_recovery={**_candidate_point(state), "drill_sha256": digest},
+            )
+            host.inspect(target)
+            started = True
+            host.start(target)
+            host.healthy(target)
+        except Exception:
+            phase("recovering")
+            try:
+                if started:
+                    host.stop(target)
+                host.rollback_capable(previous)
+                host.inspect(previous)
+                host.start(previous)
+                host.healthy(previous)
+                host.reopen()
+                host.business(previous)
+            except Exception:
+                phase("isolated")
+                host.isolate()
+                raise Refuse(
+                    "cannot prove rollback compatibility; keep isolated"
+                ) from None
+            if adopt:
+                phase("adoption-failed")
+            else:
+                phase(
+                    "rolled-back",
+                    active=old,
+                    **_activate_point(state["rollback_recovery"], old),
+                )
+            raise Refuse("previous service restored; review required") from None
+        phase(
+            "switch-verified",
+            active=action,
+            prior=old,
+            **_activate_point(_candidate_point(state), action),
+        )
+        try:
+            host.reopen()
+            host.business(target)
+        except Exception:
+            phase("isolated")
+            host.isolate()
+            raise Refuse("post-maintenance business check failed") from None
+        phase(
+            "healthy",
+            pending=None,
+            candidate_recovery=None,
+            rollback=None,
+            rollback_recovery=None,
+        )
+    # Only a complete recovery pair bound to the active receipt can authorize a store operation.
+    host.evidence(_current_point(state)["backup_sha256"])
+    host.healthy(target)
+    host.business(target)
+    fresh = gh.fetch(release_id)
+    require(fresh[-1] == receipt, "release changed during rollout")
+    gh.verify(*fresh)
+    if key in state.get("store_seen", {}) or state["phase"] == "verifying":
+        require(key in state.get("store_seen", {}), "missing market observation")
+        if state["phase"] != "verifying":
+            phase("verifying")
+        require(
+            host.market(store_meta, package, "verify") == "verified",
+            "previously visible version disappeared",
+        )
+        phase("settled")
+        return "existing listing verified"
+    if state["phase"] == "publishing":
+        if not retry_store:
+            require(
+                host.market(store_meta, package, "verify") == "verified",
+                "unknown market outcome",
+            )
+            remember()
+            phase("settled")
+            return "store reconciled"
+        review = state.get("last_review", {})
+        require(
+            review.get("action") == "retry-store"
+            and review.get("attempt") == state.get("upload_attempt"),
+            "upload retry needs a new review",
+        )
+        status = host.market(store_meta, package, "preflight")
+        if status == "verified":
+            remember()
+            phase("verifying")
+            require(
+                host.market(store_meta, package, "verify") == "verified",
+                "listing changed after retry check",
+            )
+            phase("settled")
+            return "store reconciled"
+        require(status == "absent", "ambiguous retry")
+    phase("publishing", upload_attempt=state.get("upload_attempt", 0) + 1)
+    require(
+        host.market(store_meta, package, "publish") == "verified", "market not verified"
+    )
+    remember()
+    phase("settled")
+    return "service and store verified"
+
+
+def verify_local_release(row):
+    require(
+        isinstance(row, dict)
+        and type(row.get("release")) is int
+        and row["release"] > 0
+        and re.fullmatch(SHA, row.get("receipt", ""))
+        and re.fullmatch("sha256:" + SHA, row.get("image", ""))
+        and row.get("contract") == CONTRACT
+        and row.get("data") == 1,
+        "invalid or incompatible local release",
+    )
+    version(row["version"])
+
+
+def check_recovery_input(host, state, op):
+    # Also called by the CLI before consuming approval or changing the saved phase.
+    if op == "ack-withdrawal":
+        require(
+            state.get("phase") in ("verifying", "publishing"),
+            "only an unresolved publication can be retired",
+        )
+        current = state["active"]
+        verify_local_release(current)
+        key = current["receipt"]
+        binding = state.get("store_targets", {}).get(key)
+        require(
+            binding
+            and binding["release"] == current["release"]
+            and binding["version"] == current["version"]
+            and re.fullmatch(COMMIT, binding["commit"])
+            and re.fullmatch(SHA, binding["package"])
+            and version(binding["service_previous"]) < version(binding["version"])
+            and key not in state.get("withdrawn_releases", {}),
+            "unbound store release",
+        )
+    if op == "resume-target":
+        point = _candidate_point(state).get("backup_sha256")
+        require(
+            isinstance(point, str) and re.fullmatch(SHA, point),
+            "missing pre-switch recovery point",
+        )
+        host.evidence(point)
+    if op == "bind-first-point":
+        require(
+            state.get("phase")
+            in ("switching", "adoption-failed", "recovering", "isolated")
+            and state.get("rollback") is None
+            and not _candidate_point(state).get("backup_sha256")
+            and state.get("pending")
+            and not state.get("active"),
+            "not an interrupted first adoption",
+        )
+    if op in ("restore-previous", "ack-rollback"):
+        previous = state.get("rollback")
+        pending = state.get("pending")
+        verify_local_release(previous)
+        verify_local_release(pending)
+        point = _verified_point(state.get("rollback_recovery"), previous)
+        host.evidence(point["backup_sha256"])
+        require(
+            version(previous["version"]) < version(pending["version"])
+            and previous["release"] != pending["release"]
+            and state.get("active") in (previous, pending),
+            "broken local rollback chain",
+        )
+
+
+def accept_review(path, state, operation, save, now=None, host=None):
+    """Consume a local root-owned review bound to this exact persisted phase."""
+    now = time.time() if now is None else now
+    info = path.lstat()
+    require(
+        stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+        "unsafe review permissions",
+    )
+    entry = parse_json(path.read_bytes())
+    fields = {"action", "approved_at", "state_sha256", "evidence_sha256"}
+    if operation == "ack-withdrawal":
+        fields.add("store_previous")
+        previous = entry.get("store_previous")
+        require(
+            previous is None
+            or (
+                isinstance(previous, dict)
+                and set(previous) == {"version", "sha256"}
+                and re.fullmatch(SHA, previous["sha256"])
+                and version(previous["version"]) < version(state["active"]["version"])
+            ),
+            "invalid reviewed store predecessor",
+        )
+    if operation == "bind-first-point":
+        fields.add("point_sha256")
+        require(
+            re.fullmatch(SHA, entry.get("point_sha256", "")) and host is not None,
+            "missing reviewed point",
+        )
+        host.evidence(entry["point_sha256"])
+    require(
+        set(entry) == fields
+        and entry["action"] == operation
+        and entry["state_sha256"] == sha(canonical(state))
+        and re.fullmatch(SHA, entry["evidence_sha256"])
+        and type(entry["approved_at"]) is int
+        and 0 <= now - entry["approved_at"] <= 600,
+        "stale or mismatched review",
+    )
+    state["last_review"] = {
+        "action": operation,
+        "attempt": state.get("upload_attempt"),
+        "store_previous": entry.get("store_previous"),
+        "active_receipt": state.get("active", {}).get("receipt"),
+        "evidence_sha256": entry["evidence_sha256"],
+        "bound_state": entry["state_sha256"],
+        "point_sha256": entry.get("point_sha256"),
+        "approved_at": entry["approved_at"],
+    }
+    save(state)
+
+
+def recover(gh, host, state, save, op):
+    current = state["phase"]
+    check_recovery_input(host, state, op)
+    if op == "bind-first-point":
+        approval = state.get("last_review", {})
+        ref = approval.get("point_sha256")
+        require(
+            approval.get("action") == op
+            and isinstance(ref, str)
+            and re.fullmatch(SHA, ref),
+            "reviewed first checkpoint missing",
+        )
+        host.evidence(ref)
+        state["candidate_recovery"] = {
+            **_candidate_point(state),
+            "backup_sha256": ref,
+            "drill_sha256": None,
+        }
+        save(state)
+        return "independent point bound; service untouched"
+    if op == "ack-withdrawal":
+        active = state["active"]
+        key = active["receipt"]
+        review = state.get("last_review", {})
+        require(
+            review.get("action") == op
+            and review.get("active_receipt") == key
+            and "store_previous" in review
+            and review.get("attempt") == state.get("upload_attempt")
+            and re.fullmatch(SHA, review.get("evidence_sha256", "")),
+            "withdrawal review missing",
+        )
+        binding = state["store_targets"][key]
+        identity = {k: binding[k] for k in ("release", "version", "commit", "package")}
+        known = state.get("store_seen", {}).get(key)
+        require(
+            known is None or known == identity,
+            "observed version conflicts with withdrawal",
+        )
+        before = review["store_previous"]
+        meta = {
+            "repository": REPO,
+            "plugin": PLUGIN,
+            "version": binding["version"],
+            "previous": binding["service_previous"],
+            "commit": binding["commit"],
+            "sha256": binding["package"],
+            "receipt_sha256": key,
+            "release_id": binding["release"],
+            "store_previous": before,
+            "withdrawn_versions": [
+                r["identity"]["version"]
+                for r in state.get("withdrawn_releases", {}).values()
+            ],
+        }
+        host.healthy(active["image"])
+        host.business(active["image"])
+        require(
+            host.market(meta, b"", "confirm-withdrawal") == "withdrawn",
+            "withdrawal not confirmed",
+        )
+        state.setdefault("store_seen", {})[key] = identity
+        state.setdefault("withdrawn_releases", {})[key] = {
+            "identity": identity,
+            "store_previous": before,
+            "evidence_sha256": review["evidence_sha256"],
+            "approved_at": review["approved_at"],
+        }
+        state["phase"] = "withdrawn"
+        save(state)
+        return (
+            "withdrawal recorded; old ZIP permanently blocked; service remains active"
+        )
+    if op == "retry-store":
+        require(current == "publishing", "no uncertain upload")
+        return reconcile(
+            gh, host, state, save, state["active"]["release"], retry_store=True
+        )
+    if op == "ack-rollback":
+        require(
+            current == "rolled-back" and state.get("rollback"), "no completed rollback"
+        )
+        old = state["rollback"]
+        require(state.get("active") == old, "rollback identity drift")
+        host.rollback_capable(old["image"])
+        host.healthy(old["image"])
+        host.business(old["image"])
+        state.setdefault("quarantined", []).append(state["pending"]["release"])
+        restored_phase = (
+            "withdrawn"
+            if old["receipt"] in state.get("withdrawn_releases", {})
+            else "settled"
+        )
+        state.update(
+            phase=restored_phase,
+            active=old,
+            pending=None,
+            rollback=None,
+            candidate_recovery=None,
+            rollback_recovery=None,
+            **_activate_point(state["rollback_recovery"], old),
+        )
+        save(state)
+        return "rollback acknowledged; rejected release quarantined"
+    require(
+        current
+        in {
+            "switching",
+            "checkpoint",
+            "drilled",
+            "switch-verified",
+            "recovering",
+            "isolated",
+            "adoption-failed",
+        },
+        "not an interrupted service switch",
+    )
+    target = state["pending"]
+    previous = state.get("rollback")
+    require(
+        op in ("restore-previous", "resume-target")
+        and (previous or op != "restore-previous"),
+        "no eligible rollback",
+    )
+    chosen = previous if op == "restore-previous" else target
+    # Restoring a verified installed digest does not depend on the failed release remaining online.
+    if op == "resume-target":
+        args = gh.fetch(target["release"])
+        gh.verify(*args)
+        require(
+            sha(args[-1]) == target["receipt"]
+            and args[0]["images"]["amd64"] == target["image"],
+            "changed promotion",
+        )
+    image = chosen["image"]
+    host.rollback_capable(image)
+    host.isolate()
+    host.stop_known({o["image"] for o in (target, previous) if o})
+    host.inspect(image)
+    if op == "resume-target":
+        ref = _candidate_point(state)["backup_sha256"]
+        require(
+            host.rehearse(previous["image"] if previous else image, image, ref) == ref,
+            "restore drill failed",
+        )
+        state["candidate_recovery"] = {**_candidate_point(state), "drill_sha256": ref}
+        save(state)
+    host.start(image)
+    host.healthy(image)
+    try:
+        host.reopen()
+        host.business(image)
+    except Exception:
+        host.isolate()
+        raise
+    if op == "restore-previous":
+        state.update(
+            phase="rolled-back",
+            active=chosen,
+            **_activate_point(state["rollback_recovery"], chosen),
+        )
+    else:
+        state.update(
+            phase="healthy",
+            active=chosen,
+            pending=None,
+            rollback=None,
+            rollback_recovery=None,
+            candidate_recovery=None,
+            **_activate_point(_candidate_point(state), chosen),
+        )
+    save(state)
+    return "service recovered; market unchanged"
+
+
+@contextmanager
+def state_lock():
+    # Opening the existing directory for flock leaves even rejected recovery
+    # attempts free of lock-file creation or other persistent side effects.
+    descriptor = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def poll(gh, host, state, save):
+    current = state["phase"]
+    if current == "settled":
+        return _from_settled(gh, host, state, save)
+    if current == "withdrawn":
+        active = state["active"]
+        release_id = gh.pending(active["version"], state.get("quarantined", []))
+        if release_id is None:
+            return "withdrawn release blocked; awaiting a higher stable release"
+    else:
+        require(
+            current in ("publishing", "healthy", "verifying"),
+            "operator inspection required",
+        )
+        release_id = state["active"]["release"]
+    return reconcile(gh, host, state, save, release_id)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--adopt",
+        type=int,
+        metavar="RELEASE_ID",
+        help="one-time trusted installation only",
+    )
+    group.add_argument(
+        "--recover",
+        choices=(
+            "resume-target",
+            "bind-first-point",
+            "restore-previous",
+            "ack-rollback",
+            "ack-withdrawal",
+            "retry-store",
+        ),
+    )
+    group.add_argument("--review-status", action="store_true")
+    group.add_argument(
+        "--plan-first",
+        type=int,
+        metavar="RELEASE_ID",
+        help="verify the first installation digest without starting or initializing",
+    )
+    args = parser.parse_args()
+    os.umask(0o077)
+    require(
+        os.geteuid() == 0
+        and STATE.resolve() == STATE
+        and STATE.stat().st_uid == 0
+        and not STATE.stat().st_mode & 0o077,
+        "unsafe state directory",
+    )
+    with state_lock():
+        state_path = STATE / "state.json"
+        if args.review_status:
+            status = parse_json(state_path.read_bytes())
+            print(status["phase"], sha(canonical(status)))
+            return
+        cfg = parse_json(SETTINGS.read_bytes())
+        local_only = args.recover in (
+            "restore-previous",
+            "ack-rollback",
+            "ack-withdrawal",
+            "bind-first-point",
+        )
+        require(
+            type(cfg.get("repository_id")) is int and cfg["repository_id"] > 0,
+            "missing local repository binding",
+        )
+        gh = None
+        host = Host(cfg)
+
+        def save(row):
+            row["repository_id"] = cfg["repository_id"]
+            atomic(state_path, row)
+
+        def load_state():
+            info = state_path.lstat()
+            require(
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == 0
+                and not info.st_mode & 0o077,
+                "unsafe deployment state",
+            )
+            row = parse_json(state_path.read_bytes())
+            require(
+                row.get("repository_id") == cfg["repository_id"],
+                "repository identity changed",
+            )
+            return row
+
+        if args.recover:
+            state = load_state()
+            check_recovery_input(host, state, args.recover)
+        if not local_only:
+            gh = Github()
+            require(
+                gh.api("")["id"] == cfg["repository_id"], "repository identity changed"
+            )
+        if args.recover:
+            accept_review(
+                SETTINGS.with_name("recovery.json"),
+                state,
+                args.recover,
+                save,
+                host=host,
+            )
+            print(recover(gh, host, state, save, args.recover))
+            return
+        require(not GATE.exists(), "maintenance marker must be reviewed")
+        if args.plan_first is not None:
+            require(not state_path.exists(), "already initialized")
+            bundle = gh.fetch(args.plan_first)
+            gh.verify(*bundle)
+            print("Verified", bundle[0]["version"], bundle[0]["images"]["amd64"])
+            return
+        if args.adopt is not None:
+            require(not state_path.exists(), "already initialized")
+            state = {"phase": "adopt"}
+            release_id = args.adopt
+        else:
+            state = load_state()
+            print(poll(gh, host, state, save))
+            return
+        print(
+            reconcile(
+                gh,
+                host,
+                state,
+                save,
+                release_id,
+                args.adopt is not None,
+                False,
+            )
+        )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refuse as err:
+        sys.exit("Stopped: " + str(err))
+    except Exception:
+        sys.exit(
+            "Stopped safely. Inspect the local deployment phase and release metadata."
+        )

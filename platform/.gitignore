@@ -1,0 +1,9 @@
+/var/
+/lantern
+/coverage*
+/test-results/
+/artifacts/
+*.db*
+*.lamp
+*.key
+*.dmg

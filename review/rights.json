@@ -1,0 +1,34 @@
+{
+  "owner": "aaqinghui",
+  "author": "aaqinghui",
+  "license": "MIT",
+  "license_sha256": "da094ce117315f12396e28e4eefd13509b1cea53c85df4c10340ce5edc87379e",
+  "contributions_sha256": "e9b9dd60b7fb858c9b15bbe3c7e6c460efce13f2c5f9fe41a4a66488f92b6c4f",
+  "approvals": {
+    "source": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "plugin": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "store": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "service": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "image-amd64": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "image-arm64": {
+      "files_sha256": "d92a1708d7383389d401968129a0479b3028f36be609147bdea7e8ac2a6c68b9",
+      "evidence_sha256": "79f5ab50df2e7e41971549bcc205febc9d8b3071efffd5ee831b4c26dee8b760"
+    },
+    "distribution": null
+  }
+}

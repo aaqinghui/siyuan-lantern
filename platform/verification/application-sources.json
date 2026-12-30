@@ -1,0 +1,96 @@
+[
+  {
+    "path": "go1.27.4.src.tar.gz",
+    "sha256": "73cfb8571aec0c01177687db87163d46aa20e9779672772891aa17654d9a6099",
+    "source": "https://go.dev/dl/go1.27.4.src.tar.gz",
+    "version": "1.27.4",
+    "size": 35153471
+  },
+  {
+    "path": "vue-core-3.5.48.tar.gz",
+    "sha256": "74763912f79bb09bdf518465e15fd82c77a09e0c9aa5b31a87a48a915e5c5447",
+    "source": "https://github.com/vuejs/core/tree/66fe123e2cf87e5e9ee752e0d90af2494ca3048c",
+    "version": "3.5.48",
+    "size": 1696649
+  },
+  {
+    "path": "go/github.com/mattn/go-sqlite3@v1.14.55.zip",
+    "sha256": "54d8c1a1bc025a64d8fc94a4f8b37666ff5b1411f67917fcbf3d353548cbcada",
+    "source": "https://proxy.golang.org/github.com/mattn/go-sqlite3/@v/v1.14.55.zip",
+    "version": "v1.14.55",
+    "size": 3179115,
+    "goSum": "h1:U2ipyCnQu8LPVzG8ukhA10DbSje3G/Dr9NOV4oGd31g="
+  },
+  {
+    "path": "go/github.com/yuin/goldmark@v1.8.8.zip",
+    "sha256": "53e10d46dac5180edcc4e5e2681d10f4a162b36bbf4ad5cb0c03651cfc1ba0dd",
+    "source": "https://proxy.golang.org/github.com/yuin/goldmark/@v/v1.8.8.zip",
+    "version": "v1.8.8",
+    "size": 277056,
+    "goSum": "h1:3d904NfCeRD2QNSLf6VB0NRJlQTiYQZG5rBdaiaA5CI="
+  },
+  {
+    "path": "go/golang.org/x/crypto@v0.61.0.zip",
+    "sha256": "65d1f92aa6115ad9e15e0e636e2ab81ec10e3975a91c648a42b63183cc2c0bc0",
+    "source": "https://proxy.golang.org/golang.org/x/crypto/@v/v0.61.0.zip",
+    "version": "v0.61.0",
+    "size": 2196105,
+    "goSum": "h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU="
+  },
+  {
+    "path": "go/golang.org/x/net@v0.65.0.zip",
+    "sha256": "b3aebf558583782a18b000993e0c0c0322fd011db5170718cc4650a4c4dab36b",
+    "source": "https://proxy.golang.org/golang.org/x/net/@v/v0.65.0.zip",
+    "version": "v0.65.0",
+    "size": 1876996,
+    "goSum": "h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw="
+  },
+  {
+    "path": "go/golang.org/x/sys@v0.51.0.zip",
+    "sha256": "10f9cb628114e11cc863455fadc93013e1b666dc99267c37eb9125dabab4b02c",
+    "source": "https://proxy.golang.org/golang.org/x/sys/@v/v0.51.0.zip",
+    "version": "v0.51.0",
+    "size": 2122536,
+    "goSum": "h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s="
+  },
+  {
+    "path": "go/golang.org/x/text@v0.45.0.zip",
+    "sha256": "548fc71c2caac7220b40ec9df5dd11f66f75879f9e27e674804825fb008521a0",
+    "source": "https://proxy.golang.org/golang.org/x/text/@v/v0.45.0.zip",
+    "version": "v0.45.0",
+    "size": 7338630,
+    "goSum": "h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs="
+  },
+  {
+    "path": "npm/reactivity-3.5.48.tgz",
+    "sha256": "cf28945ba19cc05439394e58d1587945cf5a8be0ad72fcc3d297a2fa2bb7e026",
+    "source": "https://registry.npmjs.org/@vue/reactivity/-/reactivity-3.5.48.tgz",
+    "version": "3.5.48",
+    "size": 85462,
+    "integrity": "sha512-WRxdFLPq8nEx7/jMx69G36OE42K5eTqTYu/2j0Bq+CnaCnMWluWRrFTLCKzu5hVC/tTBwVvAElhR2weLnViY/g=="
+  },
+  {
+    "path": "npm/runtime-core-3.5.48.tgz",
+    "sha256": "957b01722aa29941b2259a4940a608671204c2bcd52bd195f209a858934e0ba0",
+    "source": "https://registry.npmjs.org/@vue/runtime-core/-/runtime-core-3.5.48.tgz",
+    "version": "3.5.48",
+    "size": 202283,
+    "integrity": "sha512-aYR0CwrCpmObCzv/zAVmXTHGYmwANgobZohLw7AHP8Ixctcm3pIv62P8FgYgn0SiZfqFQeXURYQckf0sBbIyWg=="
+  },
+  {
+    "path": "npm/runtime-dom-3.5.48.tgz",
+    "sha256": "a6b3d274cc607c2cf2826d9b00e8b31521abe6b1cd9c0465146f55517114178e",
+    "source": "https://registry.npmjs.org/@vue/runtime-dom/-/runtime-dom-3.5.48.tgz",
+    "version": "3.5.48",
+    "size": 348489,
+    "integrity": "sha512-vypjP3sRZAfzfIjLjeFp2u7qwtQpuQFaML1fuXt6lRuYl5L5ssuJESHLO/nO9i5L5vBr3brf0Cd+7gqImeYu+A=="
+  },
+  {
+    "path": "npm/shared-3.5.48.tgz",
+    "sha256": "5d4d85aa98d64d23c7336380959f06896b7ba1878cd1212deda38c251f206a80",
+    "source": "https://registry.npmjs.org/@vue/shared/-/shared-3.5.48.tgz",
+    "version": "3.5.48",
+    "size": 16412,
+    "integrity": "sha512-ikUHOOKXU+tw2kbPWqEh++rIOXac/ruO7RCEn+iQV0QrtwZUTdBrfmx+i54QyNXLMx5FKxtXcX8jJolwA1WVgw=="
+  }
+]

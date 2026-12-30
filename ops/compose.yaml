@@ -1,0 +1,43 @@
+name: lantern
+services:
+  lantern:
+    image: "${LANTERN_IMAGE:?pinned image required}"
+    pull_policy: never
+    platform: linux/amd64
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    mem_limit: 320m
+    memswap_limit: 320m
+    cpus: "1.5"
+    pids_limit: 96
+    stop_grace_period: 5m
+    restart: "no"
+    environment:
+      PUBLIC_URL: "${PUBLIC_URL:?primary HTTPS origin required}"
+      TRUSTED_PROXY: "${TRUSTED_PROXY:?one fixed Caddy address required}"
+      LANTERN_PROFILE: small
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 160MiB
+    volumes:
+      - type: bind
+        source: /srv/lantern/data
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: /srv/lantern/guard
+        target: /guard
+        bind: {create_host_path: false}
+      - type: bind
+        source: /srv/lantern/backups
+        target: /backups
+        bind: {create_host_path: false}
+    networks:
+      gateway:
+        aliases: [lantern-service]
+networks:
+  gateway:
+    name: lantern_gateway
+    external: true

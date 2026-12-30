@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Hosted disposable Linux runners only. This script never logs into a registry.
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+case "$(uname -m)" in
+  x86_64) arch=amd64; cpu=x86_64; checksum=02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 ;;
+  aarch64) arch=arm64; cpu=aarch64; checksum=958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f ;;
+  *) exit 1 ;;
+esac
+test "$1" = "$arch"
+root=$(mktemp -d "${RUNNER_TEMP:?}/lantern.XXXXXXXX")
+cd platform
+curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 "https://ziglang.org/download/0.15.2/zig-$cpu-linux-0.15.2.tar.xz" -o "$root/zig.tar.xz"
+printf '%s  %s\n' "$checksum" "$root/zig.tar.xz" | sha256sum -c -
+tar -xf "$root/zig.tar.xz" -C "$root"
+zig="$root/zig-$cpu-linux-0.15.2/zig"
+test "$("$zig" version)" = 0.15.2
+cmp "$(dirname "$zig")/LICENSE" verification/NOTICE-zig.txt
+out="$root/context"
+mkdir "$out"
+export ZIG="$zig" ZCPU="$cpu" LANTERN_LINK_DIR="$out"
+CGO_ENABLED=1 GOOS=linux GOARCH="$arch" CC="python3 -B $PWD/tools/link_audit.py cc" \
+  go build -a -buildvcs=false -trimpath -tags sqlite_fts5 -ldflags='-s -w -linkmode external' -o "$out/lantern" .
+python3 -B tools/link_audit.py finish "$arch" "$out/lantern"
+go run tools/notices.go linux "$arch" "$out/NOTICE-go.txt"
+python3 -B tools/runtime_image.py prepare "$arch" "$out"
+docker build --network=none --provenance=false --platform "linux/$arch" -t "lantern:ready-$arch" "$out"
+docker image save "lantern:ready-$arch" > "artifacts/lantern-$arch.tar"
+python3 -B tools/runtime_image.py verify "$arch" "artifacts/lantern-$arch.tar"
+if ! sudo -n env LANTERN_SHORT_GUEST=isolated LANTERN_EVIDENCE_DIR="$root/evidence" python3 -I -B ../ops/measure.py "$arch" candidate > "$root/metrics.json"; then
+  # Emit only the redacted report. Docker output, HTTP bodies and fixture volumes stay private.
+  python3 -I -B ../ops/measure_evidence.py "$root/metrics.json"
+  exit 1
+fi
+python3 -I -B ../ops/check_metrics.py "$arch" "$root/metrics.json"

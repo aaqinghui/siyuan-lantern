@@ -1,0 +1,113 @@
+{
+  "base": "alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e",
+  "name": "musl",
+  "version": "1.2.6-r7",
+  "license": "MIT",
+  "source": "https://musl.libc.org/releases/musl-1.2.6.tar.gz",
+  "copyrightSha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b",
+  "arm64": {
+    "loader": "ld-musl-aarch64.so.1",
+    "sha256": "4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e"
+  },
+  "amd64": {
+    "loader": "ld-musl-x86_64.so.1",
+    "sha256": "cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647"
+  },
+  "aports": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/APKBUILD",
+  "aports_sha256": "51df115a8622098ea4123f83bed5738ca62254e149acedb8f1a1095599ccdc06",
+  "inputs": [
+    {
+      "file": "musl-1.2.6.tar.gz",
+      "sha512": "1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c",
+      "source": "https://distfiles.alpinelinux.org/distfiles/v3.25/musl-1.2.6.tar.gz"
+    },
+    {
+      "file": "handle-aux-at_base.patch",
+      "sha512": "a76f79b801497ad994746cf82bb6eaf86f9e1ae646e6819fbae8532a7f4eee53a96ac1d4e789ec8f66aea2a68027b0597f7a579b3369e01258da8accfce41370",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/handle-aux-at_base.patch"
+    },
+    {
+      "file": "0001-add-stub-for-pthread_mutexattr_setprioceiling.patch",
+      "sha512": "83ec0f774dbb5d4f4d4b917d149ea0ef609d028d18ae7624e90fedda6e3174c91ade93751bfd376adfa2848155110fc4dd02b6790363b98e5395c4787e8731e8",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/0001-add-stub-for-pthread_mutexattr_setprioceiling.patch"
+    },
+    {
+      "file": "0001-fix-toctou-race-in-popen-children-s-closing-of-other.patch",
+      "sha512": "9ef51d5ac37fb24cdd0a86952d88c9f0dcbb318a71762ac0cee44db8c35b5197fd14d5b61059a476d46da79389f002ba29ab5ab2773c4fe256efb1ea6616b448",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/0001-fix-toctou-race-in-popen-children-s-closing-of-other.patch"
+    },
+    {
+      "file": "fix-loongarch64-zero-len-extcontext.patch",
+      "sha512": "6eae45aa82db69bc96386aedf3d1bfe83dfa0a7b4b824326c1c7e1bab31100d635ed0e8930c26a1694697fad59167a42e2b5f3a2ac51b07e36d85f047e268cff",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/fix-loongarch64-zero-len-extcontext.patch"
+    },
+    {
+      "file": "CVE-2026-6042.patch",
+      "sha512": "f7849abeab0e4eab992a80464afa07b9c8aae5cee76040523b9dbc0931435f28ea8f5792b8a4a0cd6d608ac2f37e3225e89afcb3171a0a6df44450ed57cee83b",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/CVE-2026-6042.patch"
+    },
+    {
+      "file": "CVE-2026-40200.patch",
+      "sha512": "a64ab7688d1a85e560b5687783df482d2467a79a74400da5a1601382847d6b4e6a79b7529a8dc80c46ddda8dc2a812f2261557fc8ee98dc3bdf7322761bd6d9c",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/CVE-2026-40200.patch"
+    },
+    {
+      "file": "fstatat-null.patch",
+      "sha512": "f30b0c54150d71ef3250d9683c33447777a1853d61e32f2bff8bb506a11f74c2afab46f17f977de216197f5268dd931c722447e086d6c8967113fab6be18fe75",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/fstatat-null.patch"
+    },
+    {
+      "file": "adjust-paths.patch",
+      "sha512": "639bc8d43e063460e0f7316e3e8239453ceaec5ad1d3f72c997c351c32aedffa16026f7e1d8ce692ebc3df96f3b53dee40ed36f8db2231f4843bb1099fbbe949",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/adjust-paths.patch"
+    },
+    {
+      "file": "CVE-2026-107891.patch",
+      "sha512": "df73a35b9da531021ad5b1a6aad12b9d8d69de2bed7fc91b1156d9727476ab25c0d3c2341d60488152ee8ccbddb83786e91fff950cdb177b9b04673da98fdc4e",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/CVE-2026-107891.patch"
+    },
+    {
+      "file": "ldconfig",
+      "sha512": "29da5e89358103846a42987c2a5ff26ec131e29a6a7a714cd0e2941baf1f1e5cd9b1ee66f488c8e222135031bf2de507d7d05b037ab65c30482147dba63d2e52",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/ldconfig"
+    },
+    {
+      "file": "__stack_chk_fail_local.c",
+      "sha512": "062bb49fa54839010acd4af113e20f7263dde1c8a2ca359b5fb2661ef9ed9d84a0f7c3bc10c25dcfa10bb3c5a4874588dff636ac43d5dbb3d748d75400756d0b",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/__stack_chk_fail_local.c"
+    },
+    {
+      "file": "getconf.c",
+      "sha512": "0d80f37b34a35e3d14b012257c50862dfeb9d2c81139ea2dfa101d981d093b009b9fa450ba27a708ac59377a48626971dfc58e20a3799084a65777a0c32cbc7d",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/getconf.c"
+    },
+    {
+      "file": "getent.c",
+      "sha512": "48732b0a4eac10446321f285767e1d9a1ae8ff71b934333408f12c7347e3c4640956dacaf7c018134659f68e2431283b900cc89481d8cd7fb1a8dfdccea35811",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/getent.c"
+    },
+    {
+      "file": "iconv.c",
+      "sha512": "9d42d66fb1facce2b85dad919be5be819ee290bd26ca2db00982b2f8e055a0196290a008711cbe2b18ec9eee8d2270e3b3a4692c5a1b807013baa5c2b70a2bbf",
+      "source": "https://raw.githubusercontent.com/alpinelinux/aports/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/iconv.c"
+    }
+  ],
+  "zig": {
+    "version": "0.15.2",
+    "source": "https://ziglang.org/download/0.15.2/",
+    "sha256": {
+      "aarch64-macos": "3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b",
+      "aarch64-linux": "958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f",
+      "x86_64-linux": "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+    },
+    "license": "MIT",
+    "notice_sha256": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177",
+    "startup_sources": {
+      "crt/crt1.c": "f6c08ffd3125bedd3f0ec0f3c5135e7d95f3e1e5c033c99081819ef37712e99d",
+      "arch/aarch64/crt_arch.h": "14dcdc316f356e3d51217c1a2d73e7942d852d7f42be3308afce19e927a97999",
+      "arch/x86_64/crt_arch.h": "3dceeb0644f95a5003201705ac78ba869b595c729d868d56f4fd84824a857a7b"
+    },
+    "musl_notice_sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    "musl_source": "https://github.com/ziglang/zig/tree/0.15.2/lib/libc/musl"
+  }
+}

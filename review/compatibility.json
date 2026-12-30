@@ -1,0 +1,10 @@
+{
+  "previous": "0.5.1",
+  "data": 1,
+  "migration": "none",
+  "content": 1,
+  "rules": 3,
+  "protocol": "1.4",
+  "sameContractClients": ["0.5.0", "0.5.1", "0.5.2"],
+  "queryOnlyClients": ["0.4.0"]
+}

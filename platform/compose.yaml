@@ -1,0 +1,24 @@
+services:
+  lantern:
+    build: .
+    image: lantern:local
+    ports:
+      - "127.0.0.1:${PORT:-8844}:8844"
+    environment:
+      PUBLIC_URL: "${PUBLIC_URL:-http://127.0.0.1:8844/}"
+      TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    stop_grace_period: 5m
+    volumes:
+      - data:/data
+      - guard:/guard
+      - backups:/backups
+volumes:
+  data:
+  guard:
+  backups:

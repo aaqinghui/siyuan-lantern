@@ -1,0 +1,15 @@
+*
+!Dockerfile
+!LICENSE
+!tools/notices.go
+!*.go
+!go.mod
+!go.sum
+!package*.json
+!tsconfig.json
+!vite.config.ts
+!verification/NOTICE-musl.txt
+!reader/
+!reader/**
+!admin/
+!admin/**

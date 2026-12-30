@@ -1,0 +1,9 @@
+{
+  "source": "public-source",
+  "plugin": "public-github-release-package.zip",
+  "store": "private-store-same-package.zip",
+  "service": "self-hosted-service",
+  "image-amd64": "private-linux-amd64",
+  "image-arm64": "private-linux-arm64",
+  "distribution": null
+}
