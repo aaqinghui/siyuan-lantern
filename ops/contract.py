@@ -12,7 +12,8 @@ REPO = "aaqinghui/siyuan-lantern"
 PLUGIN = "siyuan-lantern"
 AUTHOR = "aaqinghui"
 MIT_SHA256 = "da094ce117315f12396e28e4eefd13509b1cea53c85df4c10340ce5edc87379e"
-REGISTRY = "ghcr.io/aaqinghui/siyuan-lantern-runtime"
+RUNTIME_REPO = "siyuan-lantern-runtime"
+REPOSITORY_ID = 1518319622
 CONTRACT = "1.4-content1-rules3-birth-cells-checks-preview-edits-delete-witness-diff-guardrefs-selection"
 CAPS = [
     "birth",
@@ -46,6 +47,33 @@ class Refuse(Exception):
 def require(ok, reason):
     if not ok:
         raise Refuse(reason)
+
+
+def registry_repository(host):
+    # The authority comes only from the protected environment or local config.
+    # Never accept a registry URL, route, port, or credentials from a release.
+    require(
+        isinstance(host, str)
+        and len(host) <= 253
+        and re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host
+        )
+        and not any(
+            host == name or host.endswith("." + name)
+            for name in (
+                "ghcr.io",
+                "docker.io",
+                "docker.com",
+                "quay.io",
+                "gcr.io",
+                "localhost",
+                "invalid",
+                "local",
+            )
+        ),
+        "a dedicated private HTTPS registry is required",
+    )
+    return host + "/" + RUNTIME_REPO
 
 
 def parse_json(raw):

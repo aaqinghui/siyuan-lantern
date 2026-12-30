@@ -1,0 +1,16 @@
+# Distribution v3. Use a dedicated private volume, with a quota.
+version: 0.1
+log:
+  level: error
+  accesslog:
+    disabled: true
+storage:
+  filesystem:
+    rootdirectory: /var/lib/lantern-oci
+  delete:
+    enabled: false
+  redirect:
+    disable: true
+http:
+  addr: 127.0.0.1:5000
+  relativeurls: true

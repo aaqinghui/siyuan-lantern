@@ -8,7 +8,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: github.repository == 'aaqinghui/siyuan-lantern' && github.repository_id == vars.LANTERN_REPOSITORY_ID && !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    if: >-
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' &&
+      github.repository_id == vars.LANTERN_REPOSITORY_ID &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref_protected && github.event.created && !github.event.deleted &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -40,7 +47,6 @@ jobs:
     needs: check
     permissions:
       contents: read
-      packages: write
     environment: private-package
     timeout-minutes: 25
     strategy:
@@ -74,30 +80,51 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
       - name: Require target-specific distribution evidence
         run: python3 -B ops/gate.py "image-$ARCH"
-      - name: Push verified digest to private package
+      - name: Verify private channel and transfer tested image
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
-          mkdir -m 700 "$DOCKER_CONFIG"
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          python3 -B ops/push_image.py "$ARCH"
+          LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
+          LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
+        run: python3 -I -B ops/push_image.py "$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.arch }}
-          path: ${{ runner.temp }}/verified/${{ matrix.arch }}/*.json
+          path: |
+            ${{ runner.temp }}/verified/${{ matrix.arch }}/image.json
+            ${{ runner.temp }}/verified/${{ matrix.arch }}/sbom-${{ matrix.arch }}.json
+          if-no-files-found: error
+          retention-days: 1
+  index:
+    needs: image
+    environment: private-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: ${{ runner.temp }}/verified
+      - name: Bind and verify both native manifest digests
+        env:
+          LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
+          LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
+        run: python3 -I -B ops/push_image.py index
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: index
+          path: ${{ runner.temp }}/verified/index/oci.json
           if-no-files-found: error
           retention-days: 1
   draft:
     runs-on: ubuntu-24.04
-    needs: image
+    needs: index
     environment: release-draft
     timeout-minutes: 15
     permissions:
       contents: write
-      packages: write
       id-token: write
       attestations: write
     steps:
@@ -122,16 +149,8 @@ jobs:
         run: |
           (cd platform && npm ci --ignore-scripts --no-audit --no-fund && npm run check)
           python3 -B ops/gate.py plugin
-      - name: Assemble private index and public manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
-          mkdir -m 700 "$DOCKER_CONFIG"
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          python3 -B ops/github_release.py assemble
+      - name: Reconstruct approved index and public manifest without registry access
+        run: python3 -I -B ops/github_release.py assemble
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |

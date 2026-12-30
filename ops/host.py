@@ -17,7 +17,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Requ
 from contract import (
     CAPS,
     CONTRACT,
-    REGISTRY,
+    registry_repository,
     SHA,
     Refuse,
     canonical,
@@ -102,11 +102,13 @@ def archive_point(point, target):
 
 class Host:
     def __init__(self, cfg):
+        self.registry = registry_repository(cfg.get("registry_host"))
         self.base = cfg["public_url"]
         u = urlsplit(self.base)
         require(
             u.scheme == "https"
             and u.hostname
+            and u.hostname != cfg["registry_host"]
             and u.path == "/"
             and not u.query
             and not u.fragment
@@ -129,7 +131,7 @@ class Host:
             "HOME": "/root",
             "PUBLIC_URL": self.base,
             "TRUSTED_PROXY": self.proxy,
-            "LANTERN_IMAGE": REGISTRY + "@" + digest,
+            "LANTERN_IMAGE": self.registry + "@" + digest,
             "COMPOSE_DISABLE_ENV_FILE": "1",
         }
         return local(
@@ -149,7 +151,7 @@ class Host:
 
     def image(self, digest):
         require(re.fullmatch("sha256:" + SHA, digest), "invalid image digest")
-        image = REGISTRY + "@" + digest
+        image = self.registry + "@" + digest
         row = parse_json(local(DOCKER + ["image", "inspect", image]))[0]
         c = row["Config"]
         require(
@@ -194,7 +196,7 @@ class Host:
                 "--pull=never",
                 "--read-only",
                 "--cap-drop=ALL",
-                REGISTRY + "@" + digest,
+                self.registry + "@" + digest,
                 "-h",
             ],
             stdin=subprocess.DEVNULL,
@@ -260,7 +262,9 @@ class Host:
             shutil.disk_usage("/var/lib").free >= 2048 * MIB, "insufficient image space"
         )
         require(re.fullmatch("sha256:" + SHA, target), "invalid registry digest")
-        local(DOCKER + ["pull", "--platform", "linux/amd64", REGISTRY + "@" + target])
+        local(
+            DOCKER + ["pull", "--platform", "linux/amd64", self.registry + "@" + target]
+        )
         self.image(target)
         self.rollback_capable(current)
         self.rollback_capable(target)
@@ -413,7 +417,7 @@ class Host:
                     f"type=bind,src={staged},dst=/source.lamp,readonly",
                     "--mount",
                     f"type=bind,src={key},dst=/restore.key,readonly",
-                    REGISTRY + "@" + target,
+                    self.registry + "@" + target,
                     "-init",
                     "-import",
                     "/source.lamp",
@@ -424,7 +428,7 @@ class Host:
             # Old binaries must read the candidate's newly written state before promotion.
             for image in dict.fromkeys((target, current)):
                 self.rollback_capable(image)
-                local(args + [REGISTRY + "@" + image, "-inspect"])
+                local(args + [self.registry + "@" + image, "-inspect"])
         return ref
 
     def start(self, digest):

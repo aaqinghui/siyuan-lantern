@@ -8,7 +8,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   authorize:
-    if: github.repository == 'aaqinghui/siyuan-lantern' && github.repository_id == vars.LANTERN_REPOSITORY_ID && !github.event.release.draft && !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    if: >-
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' &&
+      github.repository_id == vars.LANTERN_REPOSITORY_ID &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref_protected && !github.event.release.draft &&
+      !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v') &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: production

@@ -1,23 +1,22 @@
 """Simulate GitHub, immutable assets and registry records without using any account."""
 
-import io
+import json
 import os
 from pathlib import Path
-import runpy
-import sys
-import tarfile
 import tempfile
 from unittest import TestCase
 from unittest.mock import patch
-from contract import canonical, sha, REPO, Refuse
+from contract import canonical, REPO, REPOSITORY_ID, Refuse, sha
 from github_release import (
     Github,
     assemble,
     production_receipt,
-    private_package,
+    verify_candidate,
     draft_receipt,
 )
 from test_release import ROOT, RAW, V, SHA
+from test_registry import SimulatedRegistry, build_fixture
+from push_image import join, stage
 
 
 class ProviderTests(TestCase):
@@ -34,17 +33,7 @@ class ProviderTests(TestCase):
             self.assertEqual(hub.pending("1.4.1"), 3)
             self.assertIsNone(hub.pending("1.6.0"))
 
-    def test_public_registry_blocked(self):
-        row = {
-            "name": "siyuan-lantern-runtime",
-            "owner": {"login": "aaqinghui"},
-            "visibility": "public",
-        }
-        with patch("github_release.run", return_value=canonical(row)):
-            with self.assertRaises(Refuse):
-                private_package()
-
-    def test_both_image_id_formats_and_stable_attestation(self):
+    def test_private_index_and_stable_attestation(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             here = Path.cwd()
@@ -67,77 +56,21 @@ class ProviderTests(TestCase):
                     "GITHUB_EVENT_PATH": str(d / "event.json"),
                     "EXPECTED_REPOSITORY_ID": "77",
                 }
-                images = {}
-                with (
-                    patch.dict(os.environ, env),
-                    patch("github_release.private_package"),
-                ):
-                    for arch in ("arm64", "amd64"):
-                        cfg = canonical({"architecture": arch})
-                        digest = "sha256:" + sha(cfg)
-                        image = "sha256:" + sha(("registry-" + arch).encode())
-                        images[arch] = image
-                        with tarfile.open(
-                            "platform/artifacts/lantern-" + arch + ".tar", "w"
-                        ) as t:
-                            for name, data in (
-                                ("config.json", cfg),
-                                (
-                                    "manifest.json",
-                                    canonical([{"Config": "config.json"}]),
-                                ),
-                            ):
-                                item = tarfile.TarInfo(name)
-                                item.size = len(data)
-                                t.addfile(item, io.BytesIO(data))
-                        Path("platform/artifacts/sbom-" + arch + ".json").write_bytes(
-                            canonical({"arch": arch})
-                        )
-
-                        def registry(*args):
-                            if args[1:3] == ("image", "inspect"):
-                                return canonical(
-                                    [{"Id": digest}]
-                                    if arch == "amd64"
-                                    else [
-                                        {
-                                            "Id": image,
-                                            "Descriptor": {
-                                                "annotations": {"config.digest": digest}
-                                            },
-                                        }
-                                    ]
-                                )
-                            if args[-1] == "--raw":
-                                return canonical({"config": {"digest": digest}})
-                            return canonical({"digest": image})
-
-                        with (
-                            patch("github_release.run", side_effect=registry),
-                            patch.object(sys, "argv", ["push_image.py", arch]),
-                        ):
-                            runpy.run_path(str(ROOT / "ops/push_image.py"))
-
-                    def join(*args):
-                        if args[-1] == "--raw":
-                            return canonical(
-                                {
-                                    "manifests": [
-                                        {
-                                            "platform": {
-                                                "architecture": k,
-                                                "os": "linux",
-                                            },
-                                            "digest": v,
-                                        }
-                                        for k, v in images.items()
-                                    ]
-                                }
-                            )
-                        return canonical({"digest": "sha256:" + "9" * 64})
-
-                    with patch("github_release.run", side_effect=join):
-                        assemble()
+                with patch.dict(os.environ, env):
+                    os.environ.pop("GITHUB_ACTIONS", None)
+                    registry = SimulatedRegistry()
+                    registry.initialize_marker(registry.host)
+                    for arch in ("amd64", "arm64"):
+                        build_fixture(arch)
+                        stage(arch, registry, SHA, d / "verified")
+                    join(registry, SHA, d / "verified")
+                    assemble()
+                    images = {
+                        a: json.loads((d / "verified" / a / "image.json").read_bytes())[
+                            "digest"
+                        ]
+                        for a in ("amd64", "arm64")
+                    }
                     assets = {}
                     remote = {
                         "tag_name": "v" + V,
@@ -183,6 +116,14 @@ class ProviderTests(TestCase):
                                 )
                             )
                             return b""
+                        if args[-1] == "repos/" + REPO:
+                            return canonical(
+                                {
+                                    "id": REPOSITORY_ID,
+                                    "full_name": REPO,
+                                    "visibility": "public",
+                                }
+                            )
                         if "git/ref/tags/" in args[-1]:
                             return canonical({"object": {"type": "commit", "sha": SHA}})
                         if "releases/assets/" in args[-1]:
@@ -192,7 +133,20 @@ class ProviderTests(TestCase):
                     with patch("github_release.run", side_effect=provider):
                         remote.update(draft=True, immutable=False, published_at=None)
                         with patch.dict(os.environ, {"GITHUB_REF_NAME": "v" + V}):
+                            for asset_id, raw in assets.items():
+                                assets[asset_id] = b"!" + raw[1:]
+                                with self.assertRaises(Refuse):
+                                    draft_receipt()
+                                self.assertFalse((d / "draft-assets.json").exists())
+                                assets[asset_id] = raw
                             draft_receipt()
+                        with self.assertRaises(Refuse):
+                            verify_candidate(101, "b" * 40, draft=True)
+                        with self.assertRaises(Refuse):
+                            verify_candidate(101, SHA, draft=False)
+                        first = verify_candidate(101, SHA, draft=True)
+                        self.assertEqual(len(verified), 3)
+                        verified.clear()
                         remote.update(
                             draft=False, immutable=True, published_at="fixture"
                         )
@@ -210,6 +164,8 @@ class ProviderTests(TestCase):
                         )
                         self.assertEqual(len(verified), 7)
                         self.assertTrue(verified[-1][1].endswith("promote.yml"))
+                        self.assertEqual(verify_candidate(101, SHA, draft=False), first)
+                        self.assertEqual(len(verified), 11)
                         self.assertEqual(signed[2], RAW)
                         self.assertEqual(signed[0]["images"], images)
                         remote["assets"][0]["size"] += 1

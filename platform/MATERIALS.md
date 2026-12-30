@@ -37,4 +37,4 @@
 
 [公开授权说明](../review/OWNERSHIP.md)记录项目方对自有部分的确认，不含私人核准记录、签名或未证实的贡献归属。[分项对应表](../review/rights.json)中的 `contributions_sha256` 绑定这份公开声明，`license_sha256` 绑定根许可，`files_sha256` 绑定逐件清单，`evidence_sha256` 绑定[允许的渠道](../review/channels.json)。这些摘要用于检测材料变化，不能鉴定合同效力或替代授权人签字。项目自身的发布安排不会给已授予的 MIT 权利增加限制。
 
-`source`、`plugin`、`store` 只覆盖核定的源码及插件渠道，`service` 和两项 `image-*` 只面向自管服务和私有镜像。包含公开服务安装件或镜像的综合 `distribution` 不在本次范围，拒绝放行。工作流仍须确认私有包可见性。新增第三方代码、外部贡献、打包输入或分发对象须按变化重新审查。
+`source`、`plugin`、`store` 只覆盖核定的源码及插件渠道，`service` 和两项 `image-*` 只面向自管服务和私有镜像。包含公开服务安装件或镜像的综合 `distribution` 不在本次范围，拒绝放行。[私库流程](../ops/RELEASE.md)要求预核独立的私有 OCI 端点、项目标记及匿名拒绝。运维用的外部 Caddy 和 Distribution 不随源码、插件或灯台镜像分发。新增第三方代码、外部贡献、打包输入或分发对象须按变化重新审查。

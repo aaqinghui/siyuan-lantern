@@ -11,12 +11,11 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract import (
     REPO,
+    REPOSITORY_ID,
     checksums,
     ASSETS,
-    REGISTRY,
     PLUGIN,
     MAX_ZIP,
-    SHA,
     COMMIT,
     Refuse,
     canonical,
@@ -69,14 +68,17 @@ class Github:
         return obj["sha"]
 
     def fetch(self, release_id):
+        return self._fetch(release_id, draft=False)
+
+    def _fetch(self, release_id, *, draft):
         require(type(release_id) is int and release_id > 0, "release number")
         release = self.api("releases/" + str(release_id))
         require(release["id"] == release_id, "wrong release id")
         tag = release["tag_name"]
         require(
-            release.get("immutable") is True
-            and not release["prerelease"]
-            and not release["draft"],
+            (draft or release.get("immutable") is True)
+            and release["prerelease"] is False
+            and release["draft"] is draft,
             "unapproved release state",
         )
         commit = self.resolve(tag)
@@ -113,7 +115,9 @@ class Github:
             name: asset(name, 1 << 20)
             for name in ASSETS - {"release.json", "package.zip"}
         }
-        meta, receipt = release_record(release, commit, raw, package, extra)
+        meta, receipt = release_record(
+            release, commit, raw, package, extra, draft=draft
+        )
         return meta, raw, package, receipt
 
     def verify(self, meta, raw, package, receipt, promoted=True):
@@ -194,25 +198,6 @@ def production_receipt():
     Path(os.environ["RUNNER_TEMP"], "promotion.json").write_bytes(args[-1])
 
 
-def private_package():
-    # The package must first be provisioned privately and grant this repository write access.
-    row = parse_json(
-        run(
-            "gh",
-            "api",
-            "--hostname",
-            "github.com",
-            "users/aaqinghui/packages/container/siyuan-lantern-runtime",
-        )
-    )
-    require(
-        row["name"] == "siyuan-lantern-runtime"
-        and row["visibility"] == "private"
-        and row["owner"]["login"] == "aaqinghui",
-        "private registry access not confirmed",
-    )
-
-
 def assemble():
     output = Path(os.environ["RUNNER_TEMP"], "release")
     output.mkdir()
@@ -239,65 +224,24 @@ def assemble():
         "a reviewed protocol or data migration is required",
     )
     require(version(previous) < version(v), "predecessor must be older")
+    # This job never receives the private publisher's credential.
+    from push_image import records
+    from registry import digest, index_bytes
+
+    root = Path(os.environ["RUNNER_TEMP"], "verified")
+    native = records(root, commit)
+    checked = (root / "index/oci.json").read_bytes()
+    require(checked == index_bytes(native), "registry index mismatch")
+    index = digest(checked)
     images = {}
     bom = {}
-    for arch in ("amd64", "arm64"):
-        src = Path(os.environ["RUNNER_TEMP"], "verified", arch)
-        record = parse_json((src / "image.json").read_bytes())
-        require(
-            record["arch"] == arch
-            and record["commit"] == commit
-            and record["package"] == sha(pkg)
-            and re.fullmatch("sha256:" + SHA, record["digest"]),
-            "build mismatch",
-        )
-        images[arch] = record["digest"]
+    for arch, row in native.items():
+        require(row["package"] == sha(pkg), "build mismatch")
+        images[arch] = row["digest"]
         filename = "sbom-" + arch + ".json"
-        data = (src / filename).read_bytes()
-        require(
-            parse_json(data)["arch"] == arch and sha(data) == record["sbom"],
-            "SBOM mismatch",
-        )
+        data = (root / arch / filename).read_bytes()
         (output / filename).write_bytes(data)
         bom[arch] = sha(data)
-    private_package()
-    ref = REGISTRY + ":reviewed-" + commit
-    run(
-        "docker",
-        "buildx",
-        "imagetools",
-        "create",
-        "-t",
-        ref,
-        *[REGISTRY + "@" + digest for digest in images.values()],
-    )
-    index = run(
-        "docker",
-        "buildx",
-        "imagetools",
-        "inspect",
-        ref,
-        "--format",
-        "{{json .Manifest}}",
-    )
-    index = parse_json(index)["digest"]
-    require(re.fullmatch("sha256:" + SHA, index), "invalid index")
-    by_digest = parse_json(
-        run(
-            "docker", "buildx", "imagetools", "inspect", REGISTRY + "@" + index, "--raw"
-        )
-    )
-    rows = by_digest["manifests"]
-    require(
-        len(rows) == 2
-        and {
-            r["platform"]["architecture"]: r["digest"]
-            for r in rows
-            if r["platform"]["os"] == "linux"
-        }
-        == images,
-        "registry index mismatch",
-    )
     from contract import CONTRACT
 
     meta = dict(
@@ -356,13 +300,43 @@ def draft_receipt():
         files,
         draft=True,
     )
+    # A metadata-only read cannot detect a wrong download or a concurrent swap.
+    fetched = gh._fetch(rid, draft=True)
+    require(fetched[-1] == record, "draft bytes or asset IDs changed")
     (target / "draft-assets.json").write_bytes(record)
 
 
+def verify_candidate(release_id, expected_commit, *, draft):
+    """Owner's read-only check before publication or after the second attestation."""
+    require(re.fullmatch(COMMIT, expected_commit), "invalid reviewed commit")
+    gh = Github()
+    repo = gh.api("")
+    require(
+        repo["id"] == REPOSITORY_ID
+        and repo["full_name"] == REPO
+        and repo["visibility"] == "public",
+        "unexpected repository",
+    )
+    args = gh._fetch(release_id, draft=draft)
+    local = Path(__file__).resolve().parents[1] / "platform/package.json"
+    require(
+        args[0]["commit"] == expected_commit
+        and args[0]["version"] == parse_json(local.read_bytes())["version"],
+        "wrong candidate commit or version",
+    )
+    gh.verify(*args, promoted=not draft)
+    return sha(args[-1])
+
+
 if __name__ == "__main__":
-    {
-        "draft": draft_receipt,
-        "receipt": production_receipt,
-        "assemble": assemble,
-        "private": private_package,
-    }[sys.argv[1]]()
+    if len(sys.argv) == 4 and sys.argv[1] in ("verify-draft", "verify-published"):
+        receipt = verify_candidate(
+            int(sys.argv[2]), sys.argv[3], draft=sys.argv[1] == "verify-draft"
+        )
+        print("Verified five assets and release evidence", receipt)
+    elif len(sys.argv) == 2:
+        {"draft": draft_receipt, "receipt": production_receipt, "assemble": assemble}[
+            sys.argv[1]
+        ]()
+    else:
+        sys.exit("expected an explicit release operation")

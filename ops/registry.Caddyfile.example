@@ -1,0 +1,35 @@
+# Dedicated host. Only the gateway can reach the Distribution listener.
+{$LANTERN_OCI_HOST} {
+	route {
+		header Cache-Control "private, no-store"
+		request_body {
+			max_size 68MB
+		}
+		@read {
+			method GET HEAD
+			path_regexp readPath ^/v2/(siyuan-lantern-runtime/(tags/list|manifests/(private-check-v1|(native-|reviewed-|sha256:)[a-f0-9]{64})|blobs/sha256:[a-f0-9]{64}))?$
+		}
+		handle @read {
+			basic_auth bcrypt lantern-oci {
+				lantern-publisher {$LANTERN_PUBLISH_HASH}
+				lantern-reader {$LANTERN_READ_HASH}
+			}
+			reverse_proxy {$LANTERN_OCI_UPSTREAM} {
+				header_up -Authorization
+			}
+		}
+		@write {
+			method POST PUT
+			path_regexp writePath ^/v2/siyuan-lantern-runtime/(blobs/uploads/[a-zA-Z0-9_-]*|manifests/(private-check-v1|(native-|reviewed-)[a-f0-9]{64}))$
+		}
+		handle @write {
+			basic_auth bcrypt lantern-oci {
+				lantern-publisher {$LANTERN_PUBLISH_HASH}
+			}
+			reverse_proxy {$LANTERN_OCI_UPSTREAM} {
+				header_up -Authorization
+			}
+		}
+		respond 403
+	}
+}
