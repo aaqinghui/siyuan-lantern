@@ -1,6 +1,6 @@
 # 发布、更新与恢复
 
-以下文件是待评审的本地实施件。未创建远端、运行 GitHub 托管任务、修改服务器、登录真实商店或发送真实安装包。操作员应把主机控制程序从获准快照单独安装到受保护目录，禁止从每次下载的 ZIP、发行说明或镜像中更新控制程序。
+[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已公开并触发 [GitHub 托管检查](https://github.com/aaqinghui/siyuan-lantern/actions/runs/52787276117)。尚未发布正式版本、更新线上服务或登录真实商店。操作员应把主机控制程序从获准快照单独安装到受保护目录，禁止从每次下载的 ZIP、发行说明或镜像中更新控制程序。
 
 ## 按哪个顺序运行
 
@@ -16,11 +16,11 @@
 
 ## 公开和私有边界
 
-自有部分采用 [MIT](../LICENSE)，版权与许可全文随插件 README 提供。源码与用户安装包拟公开，商店同步同一份 ZIP。私有镜像的检查项只覆盖已声明的自管渠道。工作流先确认指定 GHCR 包确属 `aaqinghui` 且为私有，Actions 中仅传递摘要与物料元数据。发行附件固定为 `package.zip`、`release.json`、两份 SBOM 和 `SHA256SUMS`，不得夹带镜像导出、运行目录、内部证据或审批原件。详见[交付范围](../review/channels.json)。
+自有部分采用 [MIT](../LICENSE)，版权与许可全文随插件 README 提供。源码已公开。正式发行时公开插件安装包，商店同步同一份 ZIP。私有镜像的检查项只覆盖已声明的自管渠道。工作流先确认指定 GHCR 包确属 `aaqinghui` 且为私有，Actions 中仅传递摘要与物料元数据。发行附件固定为 `package.zip`、`release.json`、两份 SBOM 和 `SHA256SUMS`，不得夹带镜像导出、运行目录、内部证据或审批原件。详见[交付范围](../review/channels.json)。
 
 ## 首次接入前
 
-1. 确认[权利记录](../platform/MATERIALS.md)、公开仓名、发布主体、ZIP 可见性和主线。仅在验证后的全新仓启用受保护的 `main`、稳定标签规则和关键文件审批。特别保护 `.github/workflows/`、`ops/`、`review/`、依赖锁和打包脚本。仓库变量 `LANTERN_REPOSITORY_ID` 填真实数字 ID。将 `private-package`、`release-draft` 和 `production` 环境仅授权受保护的稳定标签。推送草稿使用 `contents: write`，私有包用 `packages: write`，签发按作业授予 `id-token: write` 和 `attestations: write`。PR 不运行在部署机。
+1. 确认[权利记录](../platform/MATERIALS.md)、公开仓名、发布主体、ZIP 可见性和主线。在已核实的项目仓库启用受保护的 `main`、稳定标签规则和关键文件审批。特别保护 `.github/workflows/`、`ops/`、`review/`、依赖锁和打包脚本。仓库变量 `LANTERN_REPOSITORY_ID` 填真实数字 ID。将 `private-package`、`release-draft` 和 `production` 环境仅授权受保护的稳定标签。推送草稿使用 `contents: write`，私有包用 `packages: write`，签发按作业授予 `id-token: write` 和 `attestations: write`。PR 不运行在部署机。
 2. 先在获准环境配置 `ghcr.io/aaqinghui/siyuan-lantern-runtime` 为私有包，授予指定仓写权限。程序要求先确认归属及私有可见性，无法读到时停止。不要用公开包或把镜像作为公共 Actions 附件绕过。发行清单含平台摘要和物料信息，须在公开前一并核准。首轮在私有测试环境验证包 API、权限和[制品证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)可用性。
 3. 在 Linux AMD64 安装 Docker Engine、Compose、Python 3、支持 `--source-digest`、`--source-ref` 和 `--deny-self-hosted-runners` 的 GitHub CLI。用独立只读身份访问 GitHub 元数据、证明和私有镜像，配置保留在宿主受限目录。不要把 GitHub 或 Docker 配置挂进应用。使用固定目录 `/opt/lantern-update` 放置 `contract.py`、`github_release.py`、`controller.py`、`host.py` 和 [compose.yaml](compose.yaml)，仅 root 可改。按 [host.example.json](host.example.json) 在主机填 `/etc/lantern-update/host.json`。状态目录 `/var/lib/lantern-update` 由 root 独占，权限 `0700`。Docker 套接字拥有高权限，隔离服务、固定操作和本地审批是关键，禁止从外部直接调用控制命令。
 4. 首次认领前确定独立域名和根 HTTPS 地址。仅 Caddy 与灯台加入独立的内部桥接网络 `lantern_gateway`，在不冲突的专用网段为 Caddy 固定一个源 IPv4。Caddy 保留现有外部网络及 80/443。不得直接信任动态代理 IP 或整个网段。按 [Caddy 示例](Caddyfile.example) 设置真实域名、唯一协议头、主机名和禁缓存，关闭含完整访问链接、查询、Cookie 或正文的日志。Caddy 只读挂载 `/srv/lantern/gate`，文件是否存在控制维护开关。更新前检查保留路径 `/static/lantern-maintenance-probe` 在关闭时返回带维护标志的 503，开放后返回 404，不使用可能已分配给用户的 `/maintenance-probe`。新建站点也不再允许占用就绪名称 `readyz`。应用不发布 8844 到宿主。当前按直接来源 IP 限速，代理后同类请求可能共用额度，须在隔离代理环境验证流量和管理止损。
@@ -30,7 +30,7 @@
 
 ## 容量和回退
 
-[本机实测](../platform/ACCEPTANCE.md)支持进一步在目标限额下试验。上线前要求原生 AMD64 运行最终镜像完成同等演练，容器峰值低于 256 MiB、无触顶或 OOM、读取和撤回正确。生产候选容器上限 320 MiB、1.5 核、Go 软限 160 MiB。升级前要求系统可用内存至少 192 MiB，另将即将停止的本实例 RSS 保守折算至多 160 MiB 后合计至少 416 MiB。磁盘逐卷及演练目录预留三倍业务逻辑大小再加 2 GiB，并核实备份轮转、临时文件、迁移双份结构和外部备份实际占用。三倍仅是本次切换余量，七份完整历史备份应另算。核验失败则保留旧服务，优先缩小并发、错峰维护及独立备份，不能挤占其它项目。
+[本机及首批源码的托管实测](../platform/ACCEPTANCE.md)覆盖两个原生架构的合成短测，实际共享主机仍需独立核验。上线前要求原生 AMD64 运行最终镜像完成同等演练，容器峰值低于 256 MiB、无触顶或 OOM、读取和撤回正确。生产候选容器上限 320 MiB、1.5 核、Go 软限 160 MiB。升级前要求系统可用内存至少 192 MiB，另将即将停止的本实例 RSS 保守折算至多 160 MiB 后合计至少 416 MiB。磁盘逐卷及演练目录预留三倍业务逻辑大小再加 2 GiB，并核实备份轮转、临时文件、迁移双份结构和外部备份实际占用。三倍仅是本次切换余量，七份完整历史备份应另算。核验失败则保留旧服务，优先缩小并发、错峰维护及独立备份，不能挤占其它项目。
 
 - 只处理 [兼容记录](../review/compatibility.json) 所列的直接前序和相同格式。主机以旧版保留的协议与数据版本再次核对。本版没有结构迁移。出现新格式时拒绝自动跨越，先在副本实现可重入迁移、双读兼容与回退演练，单独审批。
 - 以单机文件锁和原子状态文件串行化。前置核对正常才设置持久维护标记，确认代理封闭新业务，等待旧服务优雅停机。只读 `-inspect` 校验通过后，用旧服务 `-checkpoint` 建加密点，解密回读，保留原有恢复点，异地挂载复制复验。再用新程序 `-inspect`，单实例替换。旧程序须能报告 `-inspect`、`-checkpoint` 及就绪契约，并通过新卷读取演练。缺少任一项都停止。应用 `/healthz` 可达不代表可更新，另核 `/readyz`、精确契约、后台、许可及读者资源、容器摘要与卷。解除维护后从真实代理读回设备协议能力、实际管理端 JS 与 CSS，并确认无效读者地址恢复正常 404，再次核对独立备份摘要才允许上架。错误源 IP 会被拒绝。
@@ -50,7 +50,7 @@
 
 ### 已见版本的处理
 
-控制器在开始切换前将预检结果写入本地原子状态，使用绑定 Release ID、提交及五件附件的收据摘要作为键，同时保存版本和 ZIP 摘要。调用 Hermes 时传同一身份。Hermes 在已有持久卷内使用 `/opt/data/lantern-observations` 保存最小记录，目录应由脚本运行用户独占，权限 `0700`。目录不可写、标记损坏、同版换件或身份冲突时停止。不要清理这个目录或把它挂进应用。
+预检通过时，控制器在同一次原子写入中保存 `switching`、待切换发行身份和候选前序。键为绑定 Release ID、提交及五件附件的收据摘要，同时保存版本和 ZIP 摘要。若当前版刚通过检查，商店就在下一次预检前回退或清空，控制器进入 `verifying`。此时不保存未开始切换的候选前序。已见目标的禁写记录仍然有效，完成撤版确认后才使用获准的实际商店前序重试。调用 Hermes 时传同一身份。Hermes 在已有持久卷内使用 `/opt/data/lantern-observations` 保存最小记录，目录应由脚本运行用户独占，权限 `0700`。目录不可写、标记损坏、同版换件或身份冲突时停止。不要清理这个目录或把它挂进应用。
 
 预检、上传回读或单侧结果曾出现目标版本后，该身份只可回查。控制器用 `verifying` 保存待核状态。即使重启、重新授权首次上架或凭据过期，消失、回到前版、异摘要和双侧不一致也不能触发再次上传或记为完成。具体同版重复核验不再次停机。正常升级使用新的版本和新的签发记录。入口只负责控制器与发行身份的绑定，不会把访问凭据写入观察记录。
 

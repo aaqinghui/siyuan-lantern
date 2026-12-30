@@ -20,7 +20,7 @@
     "origin": "new"
   },
   "README.md": {
-    "sha256": "733071cc20a09d66f6de3339d605b22b7d86a2ed7ad7a06dab7cbdf64c2d2f8a",
+    "sha256": "8aef11e8f00aabd43e3956a4dd8c5ef5707a498a0b83a4d0b22e314454384a84",
     "origin": "new"
   },
   "ops/Caddyfile.example": {
@@ -28,7 +28,7 @@
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "3d4408f74a9d8d0aaa7643ebf9f0f2b53bf88f3743958484e4ad62e8b67a6ecf",
+    "sha256": "e5a61b7c42d65469ac60dd2fa375dc9181dedeb7cf38f97457bffe3cfc14292b",
     "origin": "new"
   },
   "ops/catalog.example.json": {
@@ -56,7 +56,7 @@
     "origin": "new"
   },
   "ops/controller.py": {
-    "sha256": "e25648759b4a84bb7a177adba6c46b26e139023e5b8083df5ec31a95b6494f0e",
+    "sha256": "0e4d27e2232aa6e7c69895e3f8c6a845d43a8daebe0ae167263309e4232f1393",
     "origin": "new"
   },
   "ops/gate.py": {
@@ -124,7 +124,7 @@
     "origin": "new"
   },
   "ops/test_queued.py": {
-    "sha256": "ea6beaf989d5996783b15cf0e788e9f6d7af3e163340b4050a76ba1d93e979be",
+    "sha256": "927a7e524742c201e73de7be8625435a38abf7d28dfc11989f9a1a2fee77cdf7",
     "origin": "new"
   },
   "ops/test_recovery.py": {
@@ -152,7 +152,7 @@
     "origin": "baseline"
   },
   "platform/ACCEPTANCE.md": {
-    "sha256": "e1ae35e50cc014ecdd2233be7435c39b3e8a7f353bce28ec2dbba55605d72153",
+    "sha256": "09ef42b2490492cd9a0dc4436073d14938ab112a7597055003e8caec29e53f0c",
     "origin": "modified"
   },
   "platform/Dockerfile": {
@@ -164,11 +164,11 @@
     "origin": "new"
   },
   "platform/MATERIALS.md": {
-    "sha256": "6692c3b661ae378376e0640486937976a1f70bf528d541ca87c46f84cdc563c6",
+    "sha256": "17bee8d4f6bd696069722bcce298ced311f91837c36e5af85c6df51e67a9f3e7",
     "origin": "modified"
   },
   "platform/README.md": {
-    "sha256": "548ce8108b7cca1ba17bd7bd2124af23355368f817027efdfe874a489c08cf67",
+    "sha256": "ef2d2e405d8ab0753b1b2b8e8ef33962ef75f9cafb486c03bccf68f4540577f0",
     "origin": "modified"
   },
   "platform/admin/index.html": {

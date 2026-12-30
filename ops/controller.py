@@ -259,7 +259,6 @@ def _apply(gh, host, state, save, release_id, adopt=False, retry_store=False):
                 and old["contract"] == meta["contract"] == CONTRACT,
                 "missing transition or incompatible rollback",
             )
-    state.setdefault("store_targets", {})[key] = binding
     if adopt or v != old["version"]:
         previous = target if adopt else old["image"]
         host.preflight(previous, target)
@@ -280,8 +279,12 @@ def _apply(gh, host, state, save, release_id, adopt=False, retry_store=False):
                 # Visibility changed between the first check and candidate preflight.
                 phase("verifying" if state["phase"] == "settled" else state["phase"])
             raise
+        # Candidate inputs are tentative until preflight succeeds. Persist the
+        # predecessor and the pending receipt in the same atomic state write.
+        # Observations are independent and must survive a failed preflight.
         phase(
             "switching",
+            store_targets={**state.get("store_targets", {}), key: binding},
             pending=action,
             rollback=None if adopt else old,
             rollback_recovery=None if adopt else _current_point(state),

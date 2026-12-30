@@ -70,8 +70,8 @@ class Queued(TestCase):
             with self.subTest(fallback=fallback):
                 c = self.setup_release()
 
-                def queued(*args):
-                    c.client.versions = fallback
+                def queued(*args, client=c.client, rows=fallback):
+                    client.versions = rows
                     return 102
 
                 c.api.pending = queued
@@ -79,7 +79,94 @@ class Queued(TestCase):
                     self.poll(c)
                 self.assertEqual(c.client.uploaded, [])
                 self.assertEqual(c.saved["phase"], "verifying")
+                self.assertNotIn(sha(c.api.fetch(102)[-1]), c.saved["store_targets"])
                 self.assertNotIn("isolate", c.host.calls)
+                if fallback and fallback[0]["version"] == V:
+                    with self.assertRaises(Refuse):
+                        c.withdraw(f.PREV)
+                    continue
+                # Confirm the actual post-race catalog, restart and try the same
+                # release ID. A failed read-only preflight never owned a predecessor.
+                self.restart(c)
+                reviewed = f.PREV if fallback else None
+                c.withdraw(reviewed)
+                self.restart(c)
+                c.api.pending = Mock(return_value=102)
+                if reviewed is None:
+                    # A withdrawal review is not permission for a first listing.
+                    c.client.first_listing = lambda *_: False
+                    with self.assertRaisesRegex(Refuse, "first-listing"):
+                        self.poll(c)
+                    self.restart(c)
+                    self.assertEqual(c.state["phase"], "withdrawn")
+                    self.assertNotIn(
+                        sha(c.api.fetch(102)[-1]), c.state["store_targets"]
+                    )
+                    self.assertEqual(c.client.uploaded, [])
+                    self.assertNotIn("isolate", c.host.calls)
+                    c.client.first_listing = lambda *_: True
+                self.poll(c)
+                self.restart(c)
+                self.assertEqual(c.state["phase"], "settled")
+                self.assertEqual(
+                    c.state["store_targets"][c.state["active"]["receipt"]][
+                        "store_previous"
+                    ],
+                    reviewed,
+                )
+                self.assertEqual(c.client.uploaded, [f.HIGH])
+                c.api.pending = Mock(return_value=None)
+                self.poll(c)
+                self.assertEqual(c.client.uploaded, [f.HIGH])
+
+    def test_seen_preflight_keeps_write_ban_but_never_pins_candidate(self):
+        c = self.setup_release()
+        key = sha(c.api.fetch(102)[-1])
+
+        def race(*args):
+            c.client.versions = [c.future, c.target]
+            return 102
+
+        c.api.pending = race
+        with self.assertRaises(Refuse):
+            self.poll(c)
+        self.restart(c)
+        self.assertIn(key, c.state["store_seen"])
+        self.assertNotIn(key, c.state["store_targets"])
+        self.assertNotIn("isolate", c.host.calls)
+        c.client.versions = [f.row(PREVIOUS)]
+        c.withdraw(f.PREV)
+        self.restart(c)
+        c.api.pending = Mock(return_value=102)
+        with self.assertRaises(Refuse):
+            self.poll(c)
+        self.assertEqual(c.state["phase"], "withdrawn")
+        self.assertIn(key, c.state["store_seen"])
+        self.assertNotIn(key, c.state["store_targets"])
+        self.assertEqual(c.client.uploaded, [])
+
+    def test_candidate_binding_appears_in_same_saved_transition_as_switching(self):
+        c = self.setup_release()
+        key = sha(c.api.fetch(102)[-1])
+        history = []
+
+        def save(state):
+            history.append(copy.deepcopy(state))
+
+        c.save = save
+        self.poll(c)
+        first = next(
+            i for i, s in enumerate(history) if key in s.get("store_targets", {})
+        )
+        self.assertEqual(history[first]["phase"], "switching")
+        self.assertEqual(history[first]["pending"]["receipt"], key)
+        self.assertEqual(
+            history[first]["store_targets"][key]["store_previous"],
+            {"version": V, "sha256": sha(RAW)},
+        )
+        self.assertFalse(
+            any(key in s.get("store_targets", {}) for s in history[:first])
+        )
 
     def test_checkpoint_or_drill_failure_restores_current_evidence(self):
         for fault in ("checkpoint", "drill"):
