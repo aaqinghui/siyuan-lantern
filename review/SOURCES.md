@@ -23,3 +23,9 @@
 - 再次对照同日列出的思源发行与接口、Petal、官方示例和集市提交。本轮不更改宿主 API。
 - GitHub 的[正式发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)、[环境机密元数据接口](https://docs.github.com/en/rest/actions/secrets#list-environment-secrets)、[按主体摘要列证明](https://docs.github.com/en/rest/repos/attestations#list-attestations)和 [GitHub CLI 2.105.0 查询实现](https://github.com/cli/cli/blob/v2.105.0/pkg/cmd/attestation/api/client.go)。列表有权限边界，须配合签名、时间和签发者核验。查询失败不能证明没有签发。
 - systemd 255 的[按需代理示例](https://github.com/systemd/systemd/blob/v255/man/systemd-socket-proxyd.xml)、[套接字单元](https://github.com/systemd/systemd/blob/v255/man/systemd.socket.xml)和[持久目录设置](https://github.com/systemd/systemd/blob/v255/man/systemd.exec.xml)。内存读数对照 [Linux proc 文档](https://docs.kernel.org/filesystems/proc.html)，进程 RSS、控制组记账与系统可用内存分开使用。
+
+## 2026-12-31 排除与保护预检复核
+
+- 再读思源发行和内核接口、Petal、官方示例和[集市说明](https://github.com/siyuan-note/bazaar/blob/e8687bfd7949d7f6473f753a721d84056191e0ad/README.zh-CN.md)，前三者仍沿用上方已核对版本。插件和宿主接口不变。
+- GitHub [停用和恢复工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)、[重新运行限制](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)、[工作流状态](https://docs.github.com/en/rest/actions/workflows#get-a-workflow)、[运行记录](https://docs.github.com/en/rest/actions/workflow-runs)与[逐次作业](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)。停用不能取消已有运行，须另查历史和签发状态。
+- GitHub [规则集接口](https://docs.github.com/en/rest/repos/rules)、[必需检查及来源](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)、[检查结果](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)和 [PR 触发](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)。本机只读核对使用 GitHub CLI 2.105.0 和 REST API `2026-03-10`。

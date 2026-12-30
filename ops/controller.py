@@ -19,6 +19,7 @@ from contract import (
     COMMIT,
     REPO,
     PLUGIN,
+    PROMOTE_WORKFLOW_ID,
     Refuse,
     canonical,
     parse_json,
@@ -117,6 +118,13 @@ def _skips(state):
             and str(r["release_id"]) == key
             and r["release_id"] > 0
             and type(r.get("approved_at")) is int
+            and type(r.get("exclusive_until")) is int
+            and 30 <= r["exclusive_until"] - r["approved_at"] <= 600
+            and isinstance(r.get("freeze"), dict)
+            and r["freeze"].get("workflow_id") == PROMOTE_WORKFLOW_ID
+            and isinstance(r["freeze"].get("updated_at"), str)
+            and r["freeze"]["updated_at"]
+            and re.fullmatch(SHA, r["freeze"].get("runs_sha256", ""))
             and re.fullmatch(COMMIT, r.get("commit", ""))
             and all(
                 re.fullmatch(SHA, r.get(name, ""))
@@ -142,7 +150,7 @@ def _next_release(gh, state):
     return gh.pending(active["version"], rejected)
 
 
-def skip_plan(gh, host, state, release_id):
+def _skip_candidate(gh, host, state, release_id):
     """No writes. Never classify an error while verifying as a missing promotion."""
     require(
         state.get("phase") in ("settled", "withdrawn")
@@ -203,7 +211,7 @@ def skip_plan(gh, host, state, release_id):
     host.evidence(_current_point(state)["backup_sha256"])
     host.healthy(active["image"])
     host.business(active["image"])
-    gh.confirm_unpromoted(bundle)
+    freeze = gh.confirm_unpromoted(bundle)
     require(_next_release(gh, state) == release_id, "release queue changed")
     return {
         "action": "skip-unpromoted",
@@ -214,7 +222,14 @@ def skip_plan(gh, host, state, release_id):
         "previous": meta["previous"],
         "commit": meta["commit"],
         "receipt_sha256": key,
-    }
+        "freeze": freeze,
+    }, bundle
+
+
+def skip_plan(gh, host, state, release_id):
+    plan, bundle = _skip_candidate(gh, host, state, release_id)
+    gh.recheck_unpromoted(bundle, plan["freeze"])
+    return plan
 
 
 def skip_reviewed(gh, host, state, save, path, now=None):
@@ -231,18 +246,36 @@ def skip_reviewed(gh, host, state, save, path, now=None):
         and re.fullmatch(SHA, entry.get("evidence_sha256", "")),
         "skip review missing",
     )
-    plan = skip_plan(gh, host, state, entry.get("release_id"))
-    now = time.time() if now is None else now
+
+    def inside_window():
+        current = time.time() if now is None else now
+        # An independent owner must guarantee exclusive change control until
+        # this deadline. Leave 30 s for the local atomic write and fsync.
+        return (
+            type(entry.get("exclusive_until")) is int
+            and entry["approved_at"] <= current <= entry["exclusive_until"] - 30
+            and entry["exclusive_until"] <= entry["approved_at"] + 600
+        )
+
+    require(inside_window(), "exclusive owner window missing or expired")
+    plan, bundle = _skip_candidate(gh, host, state, entry.get("release_id"))
     require(
-        set(entry) == set(plan) | {"approved_at", "evidence_sha256"}
-        and all(entry[name] == value for name, value in plan.items())
-        and 0 <= now - entry["approved_at"] <= 600,
+        set(entry) == set(plan) | {"approved_at", "evidence_sha256", "exclusive_until"}
+        and all(entry[name] == value for name, value in plan.items()),
         "expired or changed skip review",
     )
     fresh = {
         **state,
         "unpromoted_skips": {**_skips(state), str(entry["release_id"]): entry},
     }
+    # The queue lookup and approval comparison above may have taken time.
+    # Under state_lock and the owner freeze, recheck BOTH remote observations
+    # around signature reads. Nothing below can reach GitHub or the host.
+    gh.recheck_unpromoted(bundle, plan["freeze"])
+    require(
+        inside_window() and entry["state_sha256"] == sha(canonical(state)),
+        "exclusive window or reviewed state changed before commit",
+    )
     save(fresh)
     state.update(fresh)
     return "unpromoted release excluded by review; predecessor unchanged"
@@ -251,6 +284,9 @@ def skip_reviewed(gh, host, state, save, path, now=None):
 def _from_settled(gh, host, state, save, requested=None):
     # Persist the read-only phase before any provider call. A queued release must
     # never cause an unverified, withdrawn or substituted current package to be skipped.
+    _skips(
+        state
+    )  # Reject incomplete legacy exclusions before changing the saved phase.
     active = dict(state["active"])
     state["phase"] = "verifying"
     save(state)

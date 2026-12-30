@@ -14,6 +14,7 @@ AUTHOR = "aaqinghui"
 MIT_SHA256 = "da094ce117315f12396e28e4eefd13509b1cea53c85df4c10340ce5edc87379e"
 RUNTIME_REPO = "siyuan-lantern-runtime"
 REPOSITORY_ID = 1518319622
+PROMOTE_WORKFLOW_ID = 474570291
 CONTRACT = "1.4-content1-rules3-birth-cells-checks-preview-edits-delete-witness-diff-guardrefs-selection"
 CAPS = [
     "birth",

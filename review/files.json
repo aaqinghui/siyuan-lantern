@@ -32,11 +32,11 @@
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "9f6f37516ee6fbe5ed6241a43a68a44f87c117169bf5855dd6c28fe4aace8d9e",
+    "sha256": "96f0eeeb104249de48745ec6210c398235bb4846c06d3848802aaaefcc874706",
     "origin": "new"
   },
   "ops/RELEASE.md": {
-    "sha256": "ff95050490f92364cb4ccfb1da1767c5f003db03f8caa766bdc266966e5b7a87",
+    "sha256": "16aca971f40c784ba1a5b740000ad5b77b4f85ea2ddc5d012f9cf5a3549401d6",
     "origin": "new"
   },
   "ops/catalog.example.json": {
@@ -60,11 +60,11 @@
     "origin": "new"
   },
   "ops/contract.py": {
-    "sha256": "9e6d847f843f2901dc0c2b0e4b87ebf273c54c14e4215cb0b78a4416a4b7f3ff",
+    "sha256": "03a9f958cd67f96b2e33e7abbbe0dcd2c5af04f09a0b00418a60ec2271763d07",
     "origin": "new"
   },
   "ops/controller.py": {
-    "sha256": "1c7fec0842691121561787a2d30669db08d89546b1766fa1cb8d4b68d82695c3",
+    "sha256": "034fe1a23bf57a6e501842c7b1ea2d86f40ac8ea9641dc637c99b3c1f14d7e10",
     "origin": "new"
   },
   "ops/gate.py": {
@@ -76,7 +76,7 @@
     "origin": "new"
   },
   "ops/github_release.py": {
-    "sha256": "592756f2ffa2e4a001a863b26e3d728d27baf4b4998f951447c6c9e940cde64d",
+    "sha256": "a4d92d24e8b40b8105cb094a574c6f134fb7ac62916ce24ce3044bb5061c72a1",
     "origin": "new"
   },
   "ops/host.example.json": {
@@ -121,6 +121,10 @@
   },
   "ops/native.sh": {
     "sha256": "669e410ce929402564033cd18a1eea95b92405bfe66c36bb2effc38887c13388",
+    "origin": "new"
+  },
+  "ops/protection_plan.py": {
+    "sha256": "305e30a18ae6bb3de80362423f181156557fcbfa8a9ba078edd5fd71586fc699",
     "origin": "new"
   },
   "ops/push_image.py": {
@@ -175,6 +179,10 @@
     "sha256": "7bd9ab0bbb09d9144713ba43b32345ec84b7be3d3330a328fadaf1783fbfa9e4",
     "origin": "new"
   },
+  "ops/test_protection_plan.py": {
+    "sha256": "136e1ae40196fb5a1be9d906aaf1f9da0ecbdc80bffacccf763d9dc3cb781f7d",
+    "origin": "new"
+  },
   "ops/test_provider.py": {
     "sha256": "3afdbe886b9299970292a0d8f3da366838b2fe2544cfd619abb090aa806fa5ae",
     "origin": "new"
@@ -204,7 +212,7 @@
     "origin": "new"
   },
   "ops/test_skip.py": {
-    "sha256": "a7052253a9e676f4f573b4b34f549043b42b6a5cdc4cfd54bed3076155022d60",
+    "sha256": "9df03441f601e6da0b364744a56e75153b09330af60d7469cd2401d78be7a222",
     "origin": "new"
   },
   "ops/test_withdrawal.py": {
@@ -220,7 +228,7 @@
     "origin": "baseline"
   },
   "platform/ACCEPTANCE.md": {
-    "sha256": "3b41e82958b82d85499c0b165b69f22e9c5cb1956775055be1560fb371ddea5e",
+    "sha256": "4ec6418e4b967357ad39e456b7bb7dd1299d645fcf4c7f04ae6474ca06474552",
     "origin": "modified"
   },
   "platform/Dockerfile": {
@@ -712,7 +720,7 @@
     "origin": "new"
   },
   "review/SOURCES.md": {
-    "sha256": "27925b121cd58f4bdbaf5cd61602f471d2e5aab7b05c0e3b416c1e9c8f8df4e3",
+    "sha256": "b53e37783c45737b36c2c997f1eb94b6123d65ca58382e57a5b047bfffcadc36",
     "origin": "new"
   },
   "review/channels.json": {

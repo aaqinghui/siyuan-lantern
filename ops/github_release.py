@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract import (
     REPO,
     REPOSITORY_ID,
+    PROMOTE_WORKFLOW_ID,
     checksums,
     ASSETS,
     PLUGIN,
@@ -184,21 +185,38 @@ class Github:
                 count += 1
         return count
 
-    def confirm_unpromoted(self, bundle):
-        meta, _, _, receipt = bundle
-        self.verify(*bundle, promoted=False)
-        require(self.receipt_count(receipt) == 1, "promotion present or ambiguous")
-        # Never retire an in-flight, successful, inaccessible or ambiguous run.
+    def promotion_freeze(self):
+        # GitHub prohibits re-running workflows or jobs while manually disabled.
+        # The repository switch alone does not cancel or fence an existing run.
+        row = self.api("actions/workflows/promote.yml")
+        require(
+            row.get("state") == "disabled_manually"
+            and row.get("path") == ".github/workflows/promote.yml"
+            and row.get("id") == PROMOTE_WORKFLOW_ID
+            and isinstance(row.get("updated_at"), str)
+            and row["updated_at"],
+            "exclusive manual promotion freeze required",
+        )
+        return {"workflow_id": row["id"], "updated_at": row["updated_at"]}
+
+    def promotion_runs(self, commit, freeze):
         runs = self.api(
             "actions/workflows/promote.yml/runs?event=release&per_page=100&head_sha="
-            + meta["commit"]
+            + commit
         )
         rows = runs["workflow_runs"]
         require(
-            type(runs["total_count"]) is int
+            isinstance(rows, list)
+            and type(runs["total_count"]) is int
             and runs["total_count"] == len(rows)
+            and len({r.get("id") for r in rows}) == len(rows)
             and all(
-                r["head_sha"] == meta["commit"]
+                type(r.get("id")) is int
+                and r["id"] > 0
+                and type(r.get("run_attempt")) is int
+                and r["run_attempt"] > 0
+                and r.get("workflow_id") == freeze["workflow_id"]
+                and r["head_sha"] == commit
                 and r["event"] == "release"
                 and r["status"] == "completed"
                 and r["conclusion"] in ("failure", "cancelled", "skipped", "timed_out")
@@ -206,6 +224,57 @@ class Github:
             ),
             "promotion activity requires investigation",
         )
+        return sorted((r["id"], r["run_attempt"], r["conclusion"]) for r in rows)
+
+    def check_attempts(self, runs, commit):
+        # Even a failed job may already have sent a signing request. If we
+        # cannot show that the signing step never ran, do not retire the ID.
+        require(
+            sum(attempts for _, attempts, _ in runs) <= 100,
+            "promotion history exceeds review limit",
+        )
+        for run_id, attempts, _ in runs:
+            for attempt in range(1, attempts + 1):
+                page = self.api(
+                    f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+                )
+                rows = page["jobs"]
+                require(
+                    type(page["total_count"]) is int
+                    and page["total_count"] == len(rows) == 1,
+                    "missing or ambiguous promotion job history",
+                )
+                job = rows[0]
+                require(
+                    job["head_sha"] == commit
+                    and job["run_id"] == run_id
+                    and job["run_attempt"] == attempt
+                    and job["name"] == "authorize"
+                    and job["status"] == "completed"
+                    and job["conclusion"]
+                    in ("failure", "cancelled", "skipped", "timed_out"),
+                    "promotion job not safely terminal",
+                )
+                if job["conclusion"] == "skipped" and not job.get("steps"):
+                    continue
+                signing = [
+                    s
+                    for s in job["steps"]
+                    if s["name"].startswith("Run actions/attest@")
+                ]
+                require(
+                    len(signing) == 1 and signing[0]["conclusion"] == "skipped",
+                    "promotion signer ran or cannot be excluded",
+                )
+
+    def confirm_unpromoted(self, bundle):
+        meta, _, _, receipt = bundle
+        commit = meta["commit"]
+        freeze = self.promotion_freeze()
+        self.verify(*bundle, promoted=False)
+        require(self.receipt_count(receipt) == 1, "promotion present or ambiguous")
+        runs = self.promotion_runs(commit, freeze)
+        self.check_attempts(runs, commit)
         # Read the exact prepared commit, never the moving main branch.
         policy = parse_json(
             run(
@@ -223,6 +292,37 @@ class Github:
         )
         check_compatibility(policy, meta["version"], meta["previous"])
         require(self.receipt_count(receipt) == 1, "promotion changed during review")
+
+        require(
+            self.promotion_runs(commit, freeze) == runs
+            and self.promotion_freeze() == freeze,
+            "promotion run or workflow changed during proof lookup",
+        )
+        return {**freeze, "runs_sha256": sha(canonical(runs))}
+
+    def recheck_unpromoted(self, bundle, witness):
+        """Last provider calls before local commit. Never turn a lookup failure into absence."""
+        meta, _, _, receipt = bundle
+        freeze = self.promotion_freeze()
+        require(
+            isinstance(witness, dict)
+            and re.fullmatch(r"[a-f0-9]{64}", witness.get("runs_sha256", ""))
+            and witness == {**freeze, "runs_sha256": witness["runs_sha256"]},
+            "promotion freeze changed",
+        )
+        for _ in range(2):
+            observed = self.promotion_runs(meta["commit"], freeze)
+            require(
+                sha(canonical(observed)) == witness["runs_sha256"],
+                "late promotion activity",
+            )
+            require(self.receipt_count(receipt) == 1, "late promotion proof")
+        require(
+            sha(canonical(self.promotion_runs(meta["commit"], freeze)))
+            == witness["runs_sha256"]
+            and self.promotion_freeze() == freeze,
+            "exclusive freeze lost before commit",
+        )
 
     def pending(self, current, quarantine=(), skipped=None):
         # Pick the next stable version, never ignore a missing intermediate release.

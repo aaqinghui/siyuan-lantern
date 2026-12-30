@@ -37,6 +37,13 @@ class SkipTests(TestCase):
             {"id": 102, "tag_name": "v0.5.3", "draft": False, "prerelease": False},
             {"id": 103, "tag_name": "v0.5.4", "draft": False, "prerelease": False},
         ]
+        self.workflow = {
+            "id": 474570291,
+            "path": ".github/workflows/promote.yml",
+            "state": "disabled_manually",
+            "updated_at": "2026-12-30T17:00:00Z",
+        }
+        self.attempts = {}
         self.runs = {"total_count": 0, "workflow_runs": []}
         self.policy = {
             "previous": V,
@@ -81,6 +88,10 @@ class SkipTests(TestCase):
         def api(path):
             if path.startswith("releases?"):
                 return self.rows
+            if path == "actions/workflows/promote.yml":
+                return self.workflow.copy()
+            if path.startswith("actions/runs/"):
+                return self.attempts[path]
             if path.startswith("actions/workflows/promote.yml/runs"):
                 return self.runs
             raise AssertionError("unexpected external request")
@@ -95,7 +106,15 @@ class SkipTests(TestCase):
         c.api.fetch = fetch
         c.api.verify = Mock(side_effect=verify)
         c.api.api = api
-        for method in ("pending", "confirm_unpromoted", "receipt_count"):
+        for method in (
+            "pending",
+            "confirm_unpromoted",
+            "receipt_count",
+            "promotion_freeze",
+            "promotion_runs",
+            "check_attempts",
+            "recheck_unpromoted",
+        ):
             setattr(c.api, method, MethodType(getattr(Github, method), c.api))
         provider = patch("github_release.run", side_effect=run)
         self.provider = provider.start()
@@ -105,10 +124,11 @@ class SkipTests(TestCase):
         c = self.c
         return controller.skip_plan(c.api, c.host, c.state, rid)
 
-    def review(self, plan=None, **change):
+    def review(self, plan=None, *, now=101, **change):
         c = self.c
         row = {
             "approved_at": 100,
+            "exclusive_until": 600,
             "evidence_sha256": "c" * 64,
             **(self.plan() if plan is None else plan),
             **change,
@@ -116,7 +136,7 @@ class SkipTests(TestCase):
         view = Mock()
         view.lstat.return_value = SimpleNamespace(st_mode=0o100600, st_uid=0)
         view.read_bytes.return_value = canonical(row)
-        controller.skip_reviewed(c.api, c.host, c.state, c.save, view, now=101)
+        controller.skip_reviewed(c.api, c.host, c.state, c.save, view, now=now)
 
     def restart(self):
         self.c.state = json.loads(canonical(self.saved[-1]))
@@ -274,6 +294,9 @@ class SkipTests(TestCase):
                 "total_count": 1,
                 "workflow_runs": [
                     dict(
+                        id=8,
+                        run_attempt=1,
+                        workflow_id=474570291,
                         head_sha="8" * 40,
                         event="release",
                         status=status,
@@ -303,3 +326,215 @@ class SkipTests(TestCase):
         with self.assertRaisesRegex(Refuse, "ID changed"):
             self.poll()
         self.assert_untouched()
+
+    def _activity(self, status="in_progress", conclusion=None, attempts=1):
+        self.runs = {
+            "total_count": 1,
+            "workflow_runs": [
+                {
+                    "id": 10,
+                    "workflow_id": 474570291,
+                    "run_attempt": attempts,
+                    "head_sha": "8" * 40,
+                    "event": "release",
+                    "status": status,
+                    "conclusion": conclusion,
+                }
+            ],
+        }
+
+    def _unchanged(self):
+        self.assertFalse(self.saved)
+        self.assertEqual(self.c.state, self.initial)
+        self.assert_untouched()
+
+    def test_rerun_started_during_second_or_last_proof_read_rejects_without_write(self):
+        plan = self.plan()
+        for trigger in (2, 3, 4):
+            self.runs = {"total_count": 0, "workflow_runs": []}
+            counts = []
+
+            def count(receipt, when=trigger):
+                counts.append(sha(receipt))
+                if len(counts) == when:
+                    self._activity()
+                return 1
+
+            with (
+                patch.object(self.c.api, "receipt_count", side_effect=count),
+                self.assertRaises(Refuse),
+            ):
+                self.review(plan)
+            self.assertEqual(len(counts), trigger)
+            self._unchanged()
+
+    def test_late_proof_on_either_final_read_is_zero_write(self):
+        plan = self.plan()
+        for counts in ([1, 1, 2], [1, 1, 1, 2], [1, 1, 1, TimeoutError()]):
+            with (
+                patch.object(self.c.api, "receipt_count", side_effect=counts),
+                self.assertRaises((Refuse, TimeoutError)),
+            ):
+                self.review(plan)
+            self._unchanged()
+
+    def test_final_queue_query_is_not_the_commit_point(self):
+        plan = self.plan()
+        original = self.c.api.pending
+        for inject in ("proof", "run", "reenabled"):
+            with self.subTest(inject=inject):
+                called = []
+
+                def pending(*args, change=inject):
+                    called.append(True)
+                    if len(called) == 2:
+                        if change == "run":
+                            self._activity()
+                        elif change == "proof":
+                            self.attestations.append(
+                                copy.deepcopy(self.attestations[0])
+                            )
+                        else:
+                            self.workflow["state"] = "active"
+                    return original(*args)
+
+                with (
+                    patch.object(self.c.api, "pending", side_effect=pending),
+                    self.assertRaises(Refuse),
+                ):
+                    self.review(plan)
+                self.assertEqual(len(called), 2)
+                self._unchanged()
+                self.runs = {"total_count": 0, "workflow_runs": []}
+                self.attestations = self.attestations[:1]
+                self.workflow["state"] = "disabled_manually"
+
+    def test_workflow_must_stay_manually_disabled_under_exclusive_change_control(self):
+        plan = self.plan()
+        for values in (
+            {"state": "active"},
+            {"state": "disabled_inactivity"},
+            {"state": "disabled_fork"},
+            {"id": 123},
+            {"path": "other.yml"},
+            {"updated_at": "different"},
+        ):
+            with patch.dict(self.workflow, values), self.assertRaises(Refuse):
+                self.review(plan)
+        for until in (None, False, 101, 130, 701):
+            with self.assertRaises(Refuse):
+                self.review(plan, exclusive_until=until)
+        with (
+            patch("controller.time.time", side_effect=[101, 571]),
+            self.assertRaises(Refuse),
+        ):
+            self.review(plan, now=None)
+        with (
+            patch.object(self.c.api, "promotion_freeze", side_effect=TimeoutError()),
+            self.assertRaises(TimeoutError),
+        ):
+            self.review(plan)
+        old = self.c.api.promotion_freeze
+        calls = []
+
+        def unlock():
+            calls.append(True)
+            if len(calls) == 4:
+                self.workflow["state"] = "active"
+            return old()
+
+        with (
+            patch.object(self.c.api, "promotion_freeze", side_effect=unlock),
+            self.assertRaises(Refuse),
+        ):
+            self.review(plan)
+        self.assertEqual(len(calls), 4)
+        self._unchanged()
+
+    def test_all_attempts_have_to_prove_signer_never_started(self):
+        self._activity("completed", "failure", attempts=2)
+        for attempt in (1, 2):
+            self.attempts[f"actions/runs/10/attempts/{attempt}/jobs?per_page=100"] = {
+                "total_count": 1,
+                "jobs": [
+                    {
+                        "run_id": 10,
+                        "run_attempt": attempt,
+                        "head_sha": "8" * 40,
+                        "name": "authorize",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "steps": [
+                            {"name": "Run actions/attest@sha", "conclusion": "skipped"}
+                        ],
+                    }
+                ],
+            }
+        plan = self.plan()
+        first = self.attempts["actions/runs/10/attempts/1/jobs?per_page=100"]["jobs"][0]
+        for conclusion in ("failure", "cancelled", "success", None):
+            first["steps"][0]["conclusion"] = conclusion
+            with self.assertRaises(Refuse):
+                self.review(plan)
+        with patch.dict(first, steps=[]), self.assertRaises(Refuse):
+            self.review(plan)
+        self._unchanged()
+        first["steps"][0]["conclusion"] = "skipped"
+        self.review(plan)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(
+            self.saved[0]["unpromoted_skips"]["102"]["freeze"], plan["freeze"]
+        )
+        self.assert_untouched()
+
+    def test_terminal_run_set_changed_after_approval_is_not_reused(self):
+        plan = self.plan()
+        self._activity("completed", "skipped")
+        self.attempts["actions/runs/10/attempts/1/jobs?per_page=100"] = {
+            "total_count": 1,
+            "jobs": [
+                {
+                    "run_id": 10,
+                    "run_attempt": 1,
+                    "head_sha": "8" * 40,
+                    "name": "authorize",
+                    "status": "completed",
+                    "conclusion": "skipped",
+                    "steps": [],
+                }
+            ],
+        }
+        with self.assertRaises(Refuse):
+            self.review(plan)
+        self._unchanged()
+
+    def test_restart_rejects_a_journal_missing_the_owner_freeze(self):
+        self.review()
+        self.restart()
+        valid = copy.deepcopy(self.c.state)
+        for field in ("freeze", "exclusive_until"):
+            self.c.state = copy.deepcopy(valid)
+            del self.c.state["unpromoted_skips"]["102"][field]
+            self.saved.clear()
+            with self.assertRaisesRegex(Refuse, "invalid release exclusion"):
+                self.poll()
+            self.assertFalse(self.saved)
+            self.assert_untouched()
+
+    def test_recovery_rows_are_one_table(self):
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parent / "README.md").read_text()
+        table = text.split("| 动作 | 条件和处理 |", 1)[1].split("\n\n", 1)[0]
+        for operation in (
+            "restore-previous",
+            "skip-unpromoted",
+            "ack-rollback",
+            "resume-target",
+            "bind-first-point",
+            "ack-withdrawal",
+            "retry-store",
+        ):
+            prefix = "| `" + operation + "` |"
+            self.assertEqual(text.count(prefix), 1)
+            self.assertIn(prefix, table)
