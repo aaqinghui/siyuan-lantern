@@ -20,7 +20,7 @@
     "origin": "new"
   },
   "README.md": {
-    "sha256": "852fa71fd0871d0ddf7653c70406fc25dbf34f987fee38cc50e422ebc40c59eb",
+    "sha256": "2386767f26a01c50b591d4db583611d94200855c27d5f0e45e5ffd3148dfaf32",
     "origin": "new"
   },
   "ops/Caddyfile.example": {
@@ -28,7 +28,7 @@
     "origin": "new"
   },
   "ops/OCI.md": {
-    "sha256": "97c65d78c59ff89eaac5a8b9b42c70d116d28b016bf2ef2eea876bd029403626",
+    "sha256": "9094d29befe35d91d7d1ab3852b2ca396679b06475886e6af22400c2bab7da91",
     "origin": "new"
   },
   "ops/ORIGINAL.md": {
@@ -36,7 +36,7 @@
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "0030e22c5d4b259612d237510bc89d7d9de5292410f44799ff046b6d8be0486d",
+    "sha256": "431954783b5a56f706427f79f9d13e0a7fda66885feb3cff073d876736fde50f",
     "origin": "new"
   },
   "ops/RELEASE.md": {
@@ -164,7 +164,7 @@
     "origin": "new"
   },
   "ops/registry.py": {
-    "sha256": "5f00af72a474eab0db26e4798b5353fc7c147d61fa268b6c2c1b364e765ea993",
+    "sha256": "e1bbbb8adeafb195d4df9b31411d05716c23afb41ef99702c7fd9d9d31092f0f",
     "origin": "new"
   },
   "ops/registry.yaml": {
@@ -224,7 +224,7 @@
     "origin": "new"
   },
   "ops/test_queued.py": {
-    "sha256": "927a7e524742c201e73de7be8625435a38abf7d28dfc11989f9a1a2fee77cdf7",
+    "sha256": "45ec0fc0e08f1bb1da5e126893f99af01cd433c51b831325df56324ca6b6cb36",
     "origin": "new"
   },
   "ops/test_recovery.py": {
@@ -233,6 +233,10 @@
   },
   "ops/test_registry.py": {
     "sha256": "8b48bf0487e72edd2e2138a0c148531ea3422dd5dba95930d170639b60cc2e7b",
+    "origin": "new"
+  },
+  "ops/test_registry_timeout.py": {
+    "sha256": "95481cbb2b03d87f2d5afdbd4b2e904ec5626dfcd5238f1d6163661fd3ed42aa",
     "origin": "new"
   },
   "ops/test_release.py": {
@@ -248,11 +252,11 @@
     "origin": "new"
   },
   "ops/test_skip.py": {
-    "sha256": "9df03441f601e6da0b364744a56e75153b09330af60d7469cd2401d78be7a222",
+    "sha256": "7b9a7fcbe7adb21c17387e23bb91e4f9998fd6b83d74bd4fd5403a680a4c7e5a",
     "origin": "new"
   },
   "ops/test_withdrawal.py": {
-    "sha256": "f61d42ba7886dc28f1f54b543a7930af95e0660dd7c9abda9cee7aad03dacafc",
+    "sha256": "ee31878b469f4658fcdddd493e28f0e6eb0d8f115ca9182d9f4c8c1fdb095c6f",
     "origin": "new"
   },
   "platform/.dockerignore": {
@@ -264,7 +268,7 @@
     "origin": "baseline"
   },
   "platform/ACCEPTANCE.md": {
-    "sha256": "f7f237accee940f641c27c58fea9d11e51b8e1adb620ff10d7fda601974ce175",
+    "sha256": "e0861d63394bd1c88500162abaf8d5c55af10e53a749a5a64b4da83ae775fc0a",
     "origin": "modified"
   },
   "platform/Dockerfile": {
@@ -276,11 +280,11 @@
     "origin": "new"
   },
   "platform/MATERIALS.md": {
-    "sha256": "ac7431d06e3497fad8c843030d46874cf647b257b3a8ef961ca4a48038223dc3",
+    "sha256": "731e11a66d802522d71d9ee32447d367d9c498aa6b71cc3504ab6f482ee8c1f4",
     "origin": "modified"
   },
   "platform/README.md": {
-    "sha256": "340a285d6bce277027e7f03dec4f943fdda25fc5539e0e45d1cfd754776eb3db",
+    "sha256": "f4a093d17e57d11918a3d7d68321a34e3933237bf478720007c68499bd582b0c",
     "origin": "modified"
   },
   "platform/admin/index.html": {
@@ -288,7 +292,7 @@
     "origin": "modified"
   },
   "platform/admin/src/App.vue": {
-    "sha256": "adac80d06fbe96c3ab588e484709842ab06bee94e0950ee0a0f1e22e2a8804e2",
+    "sha256": "043b4a0ba46a104f959d37071ed7cd5a4cad645091ff7c606121b95fc9f04fd2",
     "origin": "modified"
   },
   "platform/admin/src/Devices.vue": {
@@ -456,11 +460,11 @@
     "origin": "modified"
   },
   "platform/package-lock.json": {
-    "sha256": "44ed9bdcb8fbe18aab33602fd70116de44f42bfcc2bfb3373b5304219efe4c48",
+    "sha256": "1c157c826734254b6655d32b2b50f1a60a263dfe0b599e223305c4f4e4f2cb0a",
     "origin": "modified"
   },
   "platform/package.json": {
-    "sha256": "e69ff390f03a95034efd8041128cf1f4da598862d3826e4ffe834fdd5fd265db",
+    "sha256": "6c4972be439a650a8b87da7d7aa5649099ce6af01f4acca3f404f81d2b41a813",
     "origin": "modified"
   },
   "platform/page_stream_test.go": {
@@ -472,7 +476,7 @@
     "origin": "baseline"
   },
   "platform/plugin/README.md": {
-    "sha256": "b96809066522138028b63ca119fd35409f4af783468c6e2121ff25fa080f0562",
+    "sha256": "fd907ae057ca0ac242bbb3192191d31c919d3369954ac4d5831def0af391cb9a",
     "origin": "modified"
   },
   "platform/plugin/i18n/en.json": {
@@ -484,7 +488,7 @@
     "origin": "baseline"
   },
   "platform/plugin/plugin.json": {
-    "sha256": "4a0e09b83a7030d9d3dcfbf12905f5049175bba78658fe7813b3f13e0cd2973d",
+    "sha256": "aa2741adf8832ee594cc27047fc96f689168b097361a97044e9563821592b02b",
     "origin": "modified"
   },
   "platform/plugin/src/client.ts": {
@@ -732,7 +736,7 @@
     "origin": "baseline"
   },
   "platform/tools/upgrade.mjs": {
-    "sha256": "c89c67b140626003943a228d3e608ff5ab45cae6ab45fd3613fad5b03ecce4a8",
+    "sha256": "c6b0b325cc0b74b89afc96cec472188b4051bc79289c903f36770f6254b0c9e1",
     "origin": "modified"
   },
   "platform/tools/verify-docs.py": {
@@ -760,7 +764,7 @@
     "origin": "baseline"
   },
   "platform/verification/origins.json": {
-    "sha256": "ce6c84af45a07d7f8c59bff0883ffed434d414e7e58c0d785ee382d14a9c1e30",
+    "sha256": "c097118057cf7f80f84efd0df4c45e46c2d88a36a7c77f163f7757c9134638d3",
     "origin": "modified"
   },
   "platform/verification/runtime.json": {
@@ -776,7 +780,7 @@
     "origin": "new"
   },
   "review/SOURCES.md": {
-    "sha256": "f2e0856e27af2f197da0dff6187e4ddeaddd6aa8afbb72dff6de988785394522",
+    "sha256": "8b47cc7c563731e7cbc2d41373b6615e7b29398f3c8e8246a46e2b86123bce14",
     "origin": "new"
   },
   "review/channels.json": {
@@ -784,7 +788,7 @@
     "origin": "new"
   },
   "review/compatibility.json": {
-    "sha256": "8950f78763db5343aa3be90ffa61f35cd922387e86734ca2e084be00c1bed3f4",
+    "sha256": "6c3b7e7d142f9ca05c3c6cb82c9f00e315ca98e1097a7c3c6eb81470674d7433",
     "origin": "new"
   }
 }

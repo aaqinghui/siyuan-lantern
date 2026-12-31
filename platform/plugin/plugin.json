@@ -1,7 +1,7 @@
 {
   "name": "siyuan-lantern",
   "author": "aaqinghui",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "url": "https://github.com/aaqinghui/siyuan-lantern",
   "minAppVersion": "3.8.12",
   "backends": ["darwin", "linux"],

@@ -420,7 +420,7 @@ refresh();
           ><button>更换登录与恢复证明</button>
         </form>
         <p>
-          灯台 0.5.2 ·
+          灯台 0.5.3 ·
           <a href="/admin/NOTICE-ui.txt" target="_blank" rel="noopener"
             >组件许可</a
           >

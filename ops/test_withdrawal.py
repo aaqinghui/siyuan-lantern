@@ -15,7 +15,14 @@ from market import Observations, Hermes, publish
 from test_release import Hub, Machine, V, PREVIOUS, RAW, prior_fixture
 import controller
 
-HIGH = "0.5.3"
+
+def following(version):
+    major, minor, patch_version = version.split(".")
+    return f"{major}.{minor}.{int(patch_version) + 1}"
+
+
+HIGH = following(V)
+AFTER = following(HIGH)
 PRIOR_BLOB = prior_fixture()[2]
 PREV = {"version": PREVIOUS, "sha256": sha(PRIOR_BLOB)}
 

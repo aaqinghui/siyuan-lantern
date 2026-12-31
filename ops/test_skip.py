@@ -29,13 +29,13 @@ class SkipTests(TestCase):
         self.initial = copy.deepcopy(c.state)
         c.save = lambda state: self.saved.append(copy.deepcopy(state))
         real = c.api.fetch
-        with patch.object(f, "HIGH", "0.5.4"):
+        with patch.object(f, "HIGH", f.AFTER):
             blob = f.higher_zip()
-        c.client.packages["0.5.4"] = blob
+        c.client.packages[f.AFTER] = blob
         self.next_previous = V
         self.rows = [
-            {"id": 102, "tag_name": "v0.5.3", "draft": False, "prerelease": False},
-            {"id": 103, "tag_name": "v0.5.4", "draft": False, "prerelease": False},
+            {"id": 102, "tag_name": "v" + f.HIGH, "draft": False, "prerelease": False},
+            {"id": 103, "tag_name": "v" + f.AFTER, "draft": False, "prerelease": False},
         ]
         self.workflow = {
             "id": 474570291,
@@ -52,7 +52,7 @@ class SkipTests(TestCase):
             "rules": 3,
             "migration": "none",
             "protocol": "1.4",
-            "sameContractClients": [V, "0.5.3"],
+            "sameContractClients": [V, f.HIGH],
         }
         self.attestations = [
             {
@@ -68,7 +68,7 @@ class SkipTests(TestCase):
             meta, *_ = real(102)
             meta = {
                 **meta,
-                "version": "0.5.4",
+                "version": f.AFTER,
                 "previous": self.next_previous,
                 "commit": "9" * 40,
                 "sha256": sha(blob),
@@ -82,7 +82,7 @@ class SkipTests(TestCase):
             )
 
         def verify(meta, *args, promoted=True):
-            if promoted and meta["version"] == "0.5.3":
+            if promoted and meta["version"] == f.HIGH:
                 raise Refuse("promotion not verified")
 
         def api(path):
@@ -180,7 +180,7 @@ class SkipTests(TestCase):
             self.review(plan)
         with self.assertRaisesRegex(Refuse, "quarantined"):
             c.apply(102)
-        self.next_previous = "0.5.3"
+        self.next_previous = f.HIGH
         with self.assertRaisesRegex(Refuse, "missing transition"):
             self.poll()
         self.assert_untouched()
@@ -188,7 +188,7 @@ class SkipTests(TestCase):
         self.poll()
         self.restart()
         self.poll()
-        self.assertEqual(c.client.uploaded, ["0.5.4"])
+        self.assertEqual(c.client.uploaded, [f.AFTER])
         self.assertEqual(c.state["active"]["release"], 103)
         self.assertEqual(c.state["prior"]["release"], 101)
         binding = c.state["store_targets"][c.state["active"]["receipt"]]
@@ -200,7 +200,7 @@ class SkipTests(TestCase):
         snapshot = self.plan()
         for bad in (
             {"release_id": 103},
-            {"version": "0.5.4"},
+            {"version": f.AFTER},
             {"previous": "0.5.1"},
             {"receipt_sha256": "a" * 64},
             {"commit": "9" * 40},
@@ -234,7 +234,7 @@ class SkipTests(TestCase):
             c.state = copy.deepcopy(self.initial)
             c.state[field]["a" * 64] = {
                 "release": 102,
-                "version": "0.5.3",
+                "version": f.HIGH,
                 "commit": "8" * 40,
             }
             with self.assertRaises(Refuse):
@@ -253,7 +253,7 @@ class SkipTests(TestCase):
             ("data", 2),
             ("previous", "0.5.1"),
             ("rules", 4),
-            ("sameContractClients", ["0.5.3"]),
+            ("sameContractClients", [f.HIGH]),
         ):
             with patch.dict(self.policy, {field: value}), self.assertRaises(Refuse):
                 self.review(plan)

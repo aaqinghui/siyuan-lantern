@@ -1,10 +1,10 @@
 # 灯台 · 思源个人发布平台
 
-当前候选版本为 `0.5.2`。桌面插件选稿、预览并提交，单实例服务向作者提供管理后台，按授权向访客提供阅读入口。手机端仅作为网页阅读和后台界面测试，不声明手机插件支持。
+当前候选版本为 `0.5.3`。桌面插件选稿、预览并提交，单实例服务向作者提供管理后台，按授权向访客提供阅读入口。手机端仅作为网页阅读和后台界面测试，不声明手机插件支持。
 
 **作者与许可**　`aaqinghui` 已确认有权授权的自有部分采用 [MIT License](LICENSE)，允许商用。分发软件副本或实质性部分时，请保留版权及许可声明。第三方材料沿用各自的许可，详见[授权范围](review/OWNERSHIP.md)与[组件说明](platform/MATERIALS.md)。
 
-**下载与部署**　正式版本的插件包将在 [GitHub Releases](https://github.com/aaqinghui/siyuan-lantern/releases) 公开下载，并将同一份 `package.zip` 同步到私人思源插件商店。服务镜像保留在私有渠道。[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已在 GitHub 公开。尚未创建正式版本、部署服务或上架插件。插件版本、服务镜像与商店记录分别核对，不要把源码快照当成安装包。
+**下载与部署**　正式版本的插件包将在 [GitHub Releases](https://github.com/aaqinghui/siyuan-lantern/releases) 公开下载，并将同一份 `package.zip` 同步到私人思源插件商店。服务镜像保留在私有渠道。[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已在 GitHub 公开。受保护标签 `v0.5.2` 的镜像传输未完成，未生成正式发行。后续候选使用新版本，不移动旧标签。插件版本、服务镜像与商店记录分别核对，不要把源码快照当成安装包。
 
 **存储策略**　默认保留备份和原有三卷安装。全新安装可按[无备份部署说明](ops/ORIGINAL.md)显式选择只用业务卷和独立保护卷。无备份时磁盘损坏无法恢复数据，只接受经双程序只读核实的同格式更新。
 
