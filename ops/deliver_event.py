@@ -1,4 +1,5 @@
 """Actions-only packaging and scoped transport. No server credential in the signing job."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
@@ -52,12 +53,20 @@ def collect(gh, rid, *, predecessor=None):
     release = {k: remote[k] for k in ("id", "tag_name", "draft", "prerelease", "published_at", "immutable")}
     release["assets"] = [{k: a[k] for k in ("name", "size", "digest", "id", "state")} for a in remote["assets"]]
     files = {"release.json": raw, "package.zip": package}
-    for name in sorted(ASSETS - set(files)):
-        ident = parse_json(receipt)["assets"][name]["id"]
-        files[name] = run("gh", "api", "-H", "Accept: application/octet-stream",
-                          "repos/" + REPO + "/releases/assets/" + str(ident))
-    row = dict(commit=meta["commit"], release=release, files={k: packet.encode(v) for k, v in files.items()},
-               proofs={"manifest": proofs(raw), "zip": proofs(package), "receipt": proofs(receipt)})
+    # Keep the second asset reads. No shared output paths or concurrent writes.
+    assets = parse_json(receipt)["assets"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        downloads = {
+            name: pool.submit(run, "gh", "api", "-H", "Accept: application/octet-stream",
+                              "repos/" + REPO + "/releases/assets/" + str(assets[name]["id"]))
+            for name in sorted(ASSETS - set(files))
+        }
+        bundles = {key: pool.submit(proofs, data)
+                   for key, data in (("manifest", raw), ("zip", package), ("receipt", receipt))}
+        files.update({name: future.result() for name, future in downloads.items()})
+        row = dict(commit=meta["commit"], release=release,
+                   files={k: packet.encode(v) for k, v in files.items()},
+                   proofs={k: v.result() for k, v in bundles.items()})
     require(packet.release(row) == bundle, "changed release during collection")
     return row
 

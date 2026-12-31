@@ -1,6 +1,7 @@
 """Only fetch from the configured repository. No downloaded scripts or latest URLs."""
 
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -111,12 +112,12 @@ class Github:
             )
             return result
 
-        raw = asset("release.json", 65536)
-        package = asset("package.zip", MAX_ZIP)
-        extra = {
-            name: asset(name, 1 << 20)
-            for name in ASSETS - {"release.json", "package.zip"}
-        }
+        # Independent bounded GETs. Validate all five before making a receipt.
+        limits = {name: 1 << 20 for name in sorted(ASSETS)}
+        limits.update({"release.json": 65536, "package.zip": MAX_ZIP})
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            extra = dict(zip(limits, pool.map(asset, limits, limits.values())))
+        raw, package = extra.pop("release.json"), extra.pop("package.zip")
         meta, receipt = release_record(
             release, commit, raw, package, extra, draft=draft
         )
@@ -124,14 +125,7 @@ class Github:
 
     def verify(self, meta, raw, package, receipt, promoted=True):
         with tempfile.TemporaryDirectory() as d:
-            for name, data, workflow in (
-                ("release.json", raw, "prepare"),
-                ("package.zip", package, "prepare"),
-                ("draft-assets.json", receipt, "prepare"),
-                ("promotion.json", receipt, "promote"),
-            ):
-                if workflow == "promote" and not promoted:
-                    continue
+            def verify_one(name, data, workflow):
                 f = Path(d, name)
                 f.write_bytes(data)
                 run(
@@ -149,6 +143,15 @@ class Github:
                     meta["commit"],
                     "--deny-self-hosted-runners",
                 )
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                checks = [pool.submit(verify_one, name, data, "prepare")
+                          for name, data in (("release.json", raw), ("package.zip", package),
+                                             ("draft-assets.json", receipt))]
+                for check in checks:
+                    check.result()
+            if promoted:
+                verify_one("promotion.json", receipt, "promote")
 
     def receipt_count(self, receipt):
         # The preparation and promotion sign the same bytes, using different

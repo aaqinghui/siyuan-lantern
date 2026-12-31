@@ -1,10 +1,18 @@
 {
+  ".github/actions/dependencies/action.yml": {
+    "sha256": "fc6e873cb4537d47107bdfe940e2d5cc91693722b9e8c8a82401058db263216b",
+    "origin": "new"
+  },
   ".github/workflows/check.yml": {
-    "sha256": "9f3d38feb101943a7d8002d7401c5df884914d7713cfdfabd6933ff961b6f340",
+    "sha256": "180c5b705daeb286c0592e4352a95f2037eadd1c80168597fcdc7a15d344ebe6",
     "origin": "modified"
   },
   ".github/workflows/collect-053.yml": {
     "sha256": "88a0dd5f2e5a3f6095581fed859acd25aee9f9e14cee21549c6e4f121e4b198f",
+    "origin": "new"
+  },
+  ".github/workflows/isolate.yml": {
+    "sha256": "0b3c817f7454b333d243a37fcf56d225c0e7ed73fffa560aa57016ef84a4f744",
     "origin": "new"
   },
   ".github/workflows/prepare.yml": {
@@ -14,6 +22,10 @@
   ".github/workflows/promote.yml": {
     "sha256": "85a5aca8df3c879a00a5cca398270dd90af03a9e65f485df4a8bfa670cc97007",
     "origin": "modified"
+  },
+  ".github/workflows/warm.yml": {
+    "sha256": "6716b1efb4672fadde1c2c9bdc7e6547d4cc01d4096294423600c698ac8b0507",
+    "origin": "new"
   },
   ".gitignore": {
     "sha256": "35f119373bf7076e7d64898b158a41a86abbf16c53cc83ec4553af447b34f664",
@@ -51,12 +63,24 @@
     "sha256": "dd596c4cd358832f904028450b2424a13127a7fb20697406e159c5b99111d122",
     "origin": "modified"
   },
+  "ops/browser.Dockerfile": {
+    "sha256": "463f14c1afff66d0680e629096dee644f67a2e13114cff2836d13e8f454cbd27",
+    "origin": "new"
+  },
+  "ops/browser.lock.json": {
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "origin": "new"
+  },
+  "ops/browser.py": {
+    "sha256": "286bb852d2a0413b524d03bb220dc5ab5a43852f875bba64a9e43f1420a6ef05",
+    "origin": "new"
+  },
   "ops/catalog.example.json": {
     "sha256": "b2c7b0cd8be05ebc99b94c3656261aa582fc6ef87dc3ed088bbb1b68aced5cd0",
     "origin": "new"
   },
   "ops/check.sh": {
-    "sha256": "589830d9bb4ff437a90e38c2fcf8183d1dd674597ead51b8506d477dbc7f9b93",
+    "sha256": "16c13facec6e5035c4293fd3167550c29b3ddf35316c87183ae68b5da49708d3",
     "origin": "modified"
   },
   "ops/check_cold.py": {
@@ -92,7 +116,7 @@
     "origin": "new"
   },
   "ops/deliver_event.py": {
-    "sha256": "8446baab682011458f2a1bf938c58d60d950e4a8b60d1d58a11c8e221caa7331",
+    "sha256": "01ec09d531f356e1a6229b051b5f5343c3b347d99ffc31f4bcebfa224839b893",
     "origin": "modified"
   },
   "ops/event_packet.py": {
@@ -108,11 +132,15 @@
     "origin": "modified"
   },
   "ops/github_release.py": {
-    "sha256": "0387f3a378faf1753fb6383f970de78cf66d580be5738b3d655c4ea17fc1ddf6",
+    "sha256": "c16b7d398c8dd9197a14ac63a8c24e95b7bdf3f4497da1af306d93a048b14151",
     "origin": "new"
   },
   "ops/handoff.py": {
     "sha256": "66356c5e1b555a14eeb6ee2088bc4d554730696842ba34074cd9c88c111d58f7",
+    "origin": "new"
+  },
+  "ops/handoff_watch.py": {
+    "sha256": "1bc1f7dec287057d8db2a9cfb0e6bbbcc7ab1af3df67e386253331cc3724969f",
     "origin": "new"
   },
   "ops/host.example.json": {
@@ -168,7 +196,7 @@
     "origin": "new"
   },
   "ops/native.sh": {
-    "sha256": "c134aa5b4c603dad8661c23da308f9082e65d07127a7eafbd31d31cd3007a9b3",
+    "sha256": "bf67c6329098d78044fbc5a13177daa534b4dc9211fe38fdd3e2fbe9dadca393",
     "origin": "modified"
   },
   "ops/original.py": {
@@ -176,7 +204,7 @@
     "origin": "new"
   },
   "ops/protection_plan.py": {
-    "sha256": "9a189363c35007ced3ed3199a076e694be2372eba988142e1eb61a22511206c7",
+    "sha256": "81406a7dada1df19cbf723650d0c678248135974aa9858b4b95baeee536a7d82",
     "origin": "modified"
   },
   "ops/push_image.py": {
@@ -209,6 +237,10 @@
   },
   "ops/smoke_original.py": {
     "sha256": "9500a89a287f85c2e72de930faca5b48c24dbf23cac5ce722cc9d7a479dd44b6",
+    "origin": "new"
+  },
+  "ops/test_acceleration.py": {
+    "sha256": "5e4a96894b2fc87ded7c66ced333cd263ad9140ef1126535e08c08d152709d74",
     "origin": "new"
   },
   "ops/test_adoption_review.py": {
@@ -252,7 +284,7 @@
     "origin": "modified"
   },
   "ops/test_protection_plan.py": {
-    "sha256": "ded24f05aa07d3d9f4ed56045054f11aefb78385b88ef8198f9b357db4bcb272",
+    "sha256": "3e89c71e6d0041ccda1ee377d3c1760bb16e30ccc4a0ba8b2abf324c0fbae75e",
     "origin": "modified"
   },
   "ops/test_provider.py": {

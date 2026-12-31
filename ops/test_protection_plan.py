@@ -90,7 +90,7 @@ class ProtectionPlanTests(TestCase):
             "/immutable-releases": {"enabled": False, "enforced_by_owner": False},
             "/actions/variables?per_page=100": {"total_count": 0, "variables": []},
         }
-        for name in (".github/workflows/check.yml", "ops/github-profile.json"):
+        for name in (".github/workflows/check.yml", ".github/actions/dependencies/action.yml", "ops/github-profile.json"):
             self.data["/contents/" + name + "?ref=" + SHA] = {
                 "type": "file",
                 "encoding": "base64",

@@ -72,21 +72,30 @@ jobs:
       - name: Confirm tested PR tree
         if: steps.checkout.outputs.same == 'true'
         run: echo 'Test merge matches the PR head tree.'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/dependencies
         with:
-          node-version: '26.13.1'
-          cache: npm
-          cache-dependency-path: platform/package-lock.json
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+          role: ${{ matrix.kind }}
+      - name: Resolve reviewed browser environment
+        id: browser
+        if: matrix.kind == 'common'
+        run: python3 -I -B ops/browser.py select
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.kind == 'common' && steps.browser.outputs.archive != ''
         with:
-          go-version: '1.27.4'
-          cache: true
-          cache-dependency-path: platform/go.sum
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: matrix.kind != 'common'
+          path: ${{ runner.temp }}/lantern-browser.tar
+          key: lantern-browser-v1-${{ steps.browser.outputs.archive }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.kind == 'common' && steps.browser.outputs.archive == ''
         with:
-          path: ${{ runner.temp }}/zig-archive
-          key: zig-0.15.2-${{ runner.arch }}-${{ hashFiles('platform/verification/runtime.json') }}
+          path: ~/.cache/ms-playwright
+          key: playwright-noble-${{ runner.arch }}-v1-${{ hashFiles('platform/package-lock.json', 'ops/browser.py') }}
+      - name: Ensure the sealed import test is enabled
+        if: matrix.kind == 'common'
+        run: |
+          if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
+            GOBIN="$RUNNER_TEMP/age-tools" GOSUMDB=sum.golang.org go install filippo.io/age/cmd/{age,age-keygen}@v1.2.1
+            echo "$RUNNER_TEMP/age-tools" >> "$GITHUB_PATH"
+          fi
       - name: Common suite
         if: matrix.kind == 'common'
         run: bash ops/check.sh
