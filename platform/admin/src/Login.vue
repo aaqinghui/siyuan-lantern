@@ -4,6 +4,8 @@ import { post, refresh, run, busy, recovery, notice, error } from "./service";
 const mode = ref("login"),
   proof = ref(""),
   password = ref(""),
+  remember = ref(false),
+  visible = ref(false),
   noBackup = ref(false),
   verified = ref(false);
 const config = reactive({ Name: "我的灯台", Zone: "Asia/Shanghai", Base: "" });
@@ -18,6 +20,7 @@ function submit(draft = false) {
     const res = await post(
       {
         Action: action,
+        ...(action === "login" && remember.value ? { Remember: true } : {}),
         Proof: proof.value,
         Password: password.value,
         Name: config.Name,
@@ -46,6 +49,7 @@ function submit(draft = false) {
 }
 function switchMode(m: string) {
   mode.value = m;
+  visible.value = remember.value = false;
   verified.value = false;
   proof.value = password.value = error.value = notice.value = "";
 }
@@ -64,7 +68,14 @@ function switchMode(m: string) {
               : "登录管理后台"
         }}
       </h1>
-      <form @submit.prevent="submit()">
+      <form @submit.prevent="submit()" class="login-form">
+        <input
+          type="text"
+          name="username"
+          value="灯台管理员"
+          autocomplete="username"
+          hidden
+        />
         <label v-if="mode !== 'login'"
           >{{ mode === "claim" ? "部署时生成的认领证明" : "一次性恢复证明"
           }}<input
@@ -93,7 +104,8 @@ function switchMode(m: string) {
         <label v-if="mode !== 'claim' || verified"
           >{{ mode === "login" ? "登录口令" : "新登录口令，至少 12 个字符"
           }}<input
-            type="password"
+            name="password"
+            :type="visible ? 'text' : 'password'"
             required
             minlength="12"
             :autocomplete="
@@ -101,6 +113,27 @@ function switchMode(m: string) {
             "
             v-model="password"
         /></label>
+        <div v-if="mode !== 'claim' || verified" class="login-options">
+          <label v-if="mode === 'login'" class="check"
+            ><input type="checkbox" v-model="remember" />信任此浏览器 30
+            天</label
+          >
+          <button
+            type="button"
+            class="link"
+            :aria-pressed="visible"
+            @click="visible = !visible"
+          >
+            {{ visible ? "隐藏口令" : "显示口令" }}
+          </button>
+        </div>
+        <p v-if="mode === 'login'" class="session-hint">
+          {{
+            remember
+              ? "仅在个人设备上使用。退出登录可撤销信任。"
+              : "默认保持登录 12 小时。设备授权等敏感操作仍需验证。"
+          }}
+        </p>
         <button class="primary" :disabled="busy">
           {{
             busy
@@ -134,7 +167,47 @@ function switchMode(m: string) {
     </section>
     <div class="poster" aria-hidden="true">
       <div class="beacon"></div>
-      <p>在思源写作<br />让读者随时翻阅</p>
+      <p>在思源写作<br />与读者分享</p>
     </div>
   </main>
 </template>
+
+<style scoped>
+.login-form,
+.login-form > label,
+.login-form input:not([type="checkbox"]),
+.login-form > .primary {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.login-form .login-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.login-options .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.login-options .link {
+  min-height: 32px;
+  padding: 0;
+}
+.login-form .session-hint {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0 0 16px;
+  color: var(--dim);
+}
+.login > section {
+  min-width: 0;
+}
+</style>

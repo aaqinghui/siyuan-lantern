@@ -472,6 +472,7 @@ func restorePlan(s *State, b *Bundle, target string, n int64, apply bool) ([]str
 		if apply {
 			s.Recovery++
 			s.Auth.Generation++
+			s.Auth.Trusted = nil
 			for _, dev := range s.Devices {
 				if dev.Status != "revoked" {
 					dev.Status = "paused"

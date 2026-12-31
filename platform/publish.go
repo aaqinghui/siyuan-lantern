@@ -122,7 +122,11 @@ func (s *State) canPublish(o *Operation, t int64) error {
 	if !g.has("view") {
 		return denied
 	}
-	if !g.full() || i.Target != "new" && !g.complete() {
+	if i.Target == "new" && g.singleGrant() {
+		if !i.Single || i.Follow || i.Kind != "doc" || i.Root != g.Members[0] || len(i.Sources) != 1 || i.Sources[0] != i.Root {
+			return denied
+		}
+	} else if !g.full() || i.Target != "new" && !g.complete() {
 		return review
 	}
 	d := s.Dest[i.Target]
@@ -796,7 +800,7 @@ func canSeeOperation(s *State, actor string, o *Operation) bool {
 	}
 	if o.Action == "begin" && o.Intent.Target == "new" {
 		g := s.grant(actor, "new")
-		return g.full() && g.has("create") && (o.State == "ready" || o.State == "review" || o.GrantEpoch == g.Epoch)
+		return (g.full() || g.singleGrant() && len(o.Intent.Sources) == 1 && o.Intent.Sources[0] == g.Members[0]) && g.has("create") && (o.State == "ready" || o.State == "review" || o.GrantEpoch == g.Epoch)
 	}
 	return s.grant(actor, o.Target).complete()
 }

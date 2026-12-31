@@ -1,5 +1,5 @@
 {
-  "version": "0.5.3",
+  "version": "0.6.0",
   "baseline": "0.5.1 @ 82be8322a57fa6b66f26c8338733f1a9760bfb2214acb7ab36480f02cf1bf74e",
   "authority": "aaqinghui 有权授权的自有部分采用 MIT。第三方组件、声明和编译器支持材料保留原条款。",
   "custodian": "aaqinghui",
@@ -37,6 +37,9 @@
     },
     "admin/src/Devices.vue": {
       "fromSnapshot": "f17902143cb9ae016e406b372145d7cf6cf59b9045569be43122884f267cac96"
+    },
+    "admin/src/Glyph.vue": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
     },
     "admin/src/History.vue": {
       "fromSnapshot": "f186e23b9cf6cab3621f77620d4cc19f916a57de3ee9b1cd6fc4de809a56d880"
@@ -200,6 +203,9 @@
     "plugin/src/new-document.ts": {
       "fromSnapshot": "efad5df74e64f0e3f9525e9a86c373592b52104e13bcf6941b150f1edfe5ef6f"
     },
+    "plugin/src/share.ts": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
+    },
     "plugin/src/snapshots.ts": {
       "fromSnapshot": "55d238b5828cc8283ae494da2e8e194a3105e7b6553cafd63e4129d40ef048e6"
     },
@@ -229,6 +235,9 @@
     },
     "reader/reader.js": {
       "fromSnapshot": "89eb6d7faac9676ca5f79b979c4ad61bd55e3d473637215b29ca79175ccd08a7"
+    },
+    "reader_layout_test.go": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
     },
     "recovery_test.go": {
       "fromSnapshot": "6b63f8a58add03055481a44e535a254fae0eb1b6cfc82b419b5ffb930a64b57b"
@@ -280,6 +289,9 @@
     },
     "tools/audit.test.mjs": {
       "fromSnapshot": "619831bf7738584756966fafbe4470b377fad29d7aeffb147fefd0e1ec45a910"
+    },
+    "tools/author-flow.mjs": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
     },
     "tools/book-flow.mjs": {
       "fromSnapshot": "d4844aad51806ff46238feff5241440d889590bce760318310b10613005a0802"
@@ -350,6 +362,12 @@
     "tools/selection-flow.mjs": {
       "fromSnapshot": "1d6c5963553a4998fe74e3ac3313c5324f30115121ec7537de8ae36c0d5d5f18"
     },
+    "tools/share-current.mjs": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
+    },
+    "tools/share.test.mjs": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
+    },
     "tools/smoke-package.mjs": {
       "record": "本轮新增。只读取本地 ZIP，通过宿主替身测试入口、命令、监听和清理。"
     },
@@ -370,6 +388,12 @@
     },
     "tools/verify-docs.py": {
       "fromSnapshot": "56ab6762773b82742fbb099c664326009782d9a8ccdd8e6e8220acc1b237968e"
+    },
+    "trusted.go": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
+    },
+    "trusted_test.go": {
+      "record": "灯台 0.6.0 本地候选新增的项目源码或隔离测试，基于已审主线源码树 70548cb。"
     },
     "tsconfig.json": {
       "fromSnapshot": "a287503174e90a0087209b0c53d8b6fae89970e2c68273a6ca922bd1b3eb0b22"

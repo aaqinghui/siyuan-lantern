@@ -190,7 +190,11 @@ func (a *Sessions) cookie(r *http.Request, s *State, actor string, gen, now int6
 	}
 	a.Lock()
 	defer a.Unlock()
-	x := a.tokens[sum([]byte(c.Value))]
+	key := sum([]byte(c.Value))
+	x := a.tokens[key]
+	if actor == "author" && x.Actor == "" {
+		x = s.Auth.Trusted[key]
+	}
 	if x.Actor == actor && x.Generation == gen && x.Recovery == s.Recovery && now < x.Until {
 		return x.Until
 	}
@@ -249,7 +253,10 @@ func (e *Engine) principal(r *http.Request, v View, n int64, admin bool) (Princi
 	return Principal{d.ID, d.Generation, d.Until, s.Recovery}, nil
 }
 
-type Login struct{ Action, Password, Proof, Name, Zone, Code, Device string }
+type Login struct {
+	Action, Password, Proof, Name, Zone, Code, Device, Requested string
+	Remember                                                     bool
+}
 
 func (e *Engine) identity(w http.ResponseWriter, r *http.Request, l Login) (any, error) {
 	v, n, err := e.read()
@@ -268,7 +275,16 @@ func (e *Engine) identity(w http.ResponseWriter, r *http.Request, l Login) (any,
 		if !e.allow(v, 0) {
 			return nil, conflict
 		}
-		e.auth.issue(w, s, "author", s.Auth.Generation, n)
+		if l.Remember {
+			if err := e.remember(w, r, s); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := e.forget(r, s); err != nil {
+				return nil, err
+			}
+			e.auth.issue(w, s, "author", s.Auth.Generation, n)
+		}
 		return M{"OK": true}, nil
 	case "claim", "recover", "draft", "resume":
 		if !e.auth.limit(r, "proof", 15) {
@@ -354,7 +370,10 @@ func (e *Engine) identity(w http.ResponseWriter, r *http.Request, l Login) (any,
 		if s.Auth.Login == "" || strings.TrimSpace(l.Name) == "" || len(l.Name) > 96 || len(l.Proof) < 32 || len(l.Proof) > 160 {
 			return nil, invalid
 		}
-		dev := &Device{ID: id(), Name: l.Name, Proof: sum([]byte(l.Proof)), Status: "pending", Code: strings.ToUpper(id()[:8]), Origin: s.Install, Created: n, Until: n + 600000, Generation: 1, Grants: map[string]Grant{}}
+		if l.Requested != "" && !documentID.MatchString(l.Requested) {
+			return nil, invalid
+		}
+		dev := &Device{Requested: l.Requested, ID: id(), Name: l.Name, Proof: sum([]byte(l.Proof)), Status: "pending", Code: strings.ToUpper(id()[:8]), Origin: s.Install, Created: n, Until: n + 600000, Generation: 1, Grants: map[string]Grant{}}
 		err = e.write(Change{Action: "pair", Apply: func(s *State, t int64) error { s.Devices[dev.ID] = dev; return nil }})
 		return M{"Device": dev.ID, "Code": dev.Code, "Platform": s.Settings.Name, "Until": dev.Until}, err
 	case "check":

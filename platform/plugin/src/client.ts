@@ -116,12 +116,12 @@ export class Client {
             ? "原封面已变化，请选择新封面或勾选清除封面。"
             : msg[r.status] || "结果待核实，请查询原操作。",
         ),
-        { known: r.status < 500, status: r.status },
+        { known: !r.ok && r.status < 500, status: r.status },
       );
     }
     return out as Row;
   }
-  async pair(name: string) {
+  async pair(name: string, requested = "") {
     const contract = await this.post("pair", { Action: "capabilities" }).catch(
       () => {
         throw Error(
@@ -134,6 +134,9 @@ export class Client {
       Action: "pair",
       Name: name,
       Proof: this.proof,
+      ...(contract.SingleShare && valid(requested)
+        ? { Requested: requested }
+        : {}),
     });
     this.device = p.Device;
     return p;
@@ -152,7 +155,11 @@ export class Client {
       const out = await this.post("action", r);
       if (r.ID) {
         this.uncertain.delete(r.ID);
+        const previous = this.record.get(r.ID);
+        const preview = out.Pages?.length === 1 ? out.Pages[0] : undefined;
         this.record.set(r.ID, {
+          title: preview?.Title || previous?.title,
+          change: preview?.Change || previous?.change,
           ID: r.ID,
           State: out.State,
           Effective: out.Effective,

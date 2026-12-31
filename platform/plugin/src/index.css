@@ -302,3 +302,344 @@
 .lantern-panel .lamp-error {
   scroll-margin: 85px 0 20px;
 }
+
+/* Shared host palette and density for every view, including advanced controls. */
+.lantern-panel {
+  --lamp-ink: var(--b3-theme-on-background);
+  --lamp-muted: var(--b3-theme-on-surface);
+  --lamp-line: var(--b3-border-color);
+  --lamp-tint: color-mix(
+    in srgb,
+    var(--b3-theme-primary) 8%,
+    var(--b3-theme-background)
+  );
+  --lamp-accent: var(--b3-theme-primary, #136653);
+  --lamp-bg: var(--b3-theme-background);
+  padding: 0 26px 22px;
+  background: var(--lamp-bg);
+  color: var(--lamp-ink);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.lantern-panel nav {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--lamp-line);
+  padding: 0;
+  margin: 0 0 18px;
+  background: var(--lamp-bg);
+}
+.lantern-panel nav button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 9px 0;
+  background: none;
+  color: var(--lamp-muted);
+  margin: 0;
+  font-size: 13px;
+}
+.lantern-panel nav button[aria-current="true"] {
+  color: var(--lamp-accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.lantern-panel section {
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--lamp-line);
+  padding: 16px 0 8px;
+  margin: 12px 0;
+}
+.lantern-panel section:first-child,
+.lantern-panel .lamp-compose {
+  border-top: 0;
+  margin: 0;
+  padding-top: 4px;
+}
+.lantern-panel h2 {
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  color: var(--lamp-ink);
+  margin: 5px 0 16px;
+}
+.lantern-panel h3 {
+  font-weight: 600;
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.lantern-panel input,
+.lantern-panel select,
+.lantern-panel button {
+  min-width: 0;
+  min-height: 32px;
+  border-radius: 5px;
+  padding: 5px 10px;
+  line-height: 1.55;
+}
+.lantern-panel input:not([type="checkbox"]),
+.lantern-panel select {
+  width: 100%;
+  color: var(--lamp-ink);
+  background-color: var(--lamp-bg);
+  padding: 7px 10px;
+}
+.lantern-panel button:hover {
+  border-color: var(--lamp-accent);
+  background: var(--lamp-tint);
+}
+.lantern-panel button.lamp-primary {
+  background: var(--lamp-accent);
+  border-color: var(--lamp-accent);
+  color: var(--b3-theme-on-primary, #fff);
+  font-weight: 600;
+  padding: 8px 18px;
+}
+.lantern-panel button.lamp-primary:hover {
+  filter: brightness(0.94);
+}
+.lantern-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lantern-panel [role="status"],
+.lantern-panel small,
+.lantern-panel p,
+.lantern-panel summary {
+  font-size: 13px;
+}
+.lantern-panel [role="status"] {
+  font-weight: 500;
+}
+.lantern-panel label:not(.lamp-check) {
+  grid-template-columns: minmax(92px, 24%) minmax(0, 1fr);
+  margin: 12px 0;
+  gap: 10px;
+}
+.lantern-panel .lamp-actions,
+.lantern-panel .lamp-secondary,
+.lantern-panel .lamp-prior {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lantern-panel .lamp-actions {
+  padding-top: 14px;
+  margin-top: 18px;
+  border-top: 1px solid var(--lamp-line);
+}
+.lantern-panel .lamp-actions button {
+  margin: 0;
+}
+.lantern-panel .lamp-secondary {
+  margin-top: 8px;
+  align-items: baseline;
+  font-size: 12px;
+}
+.lantern-panel .lamp-secondary button {
+  border: 0;
+  background: none;
+  margin: 0;
+  padding: 3px 0;
+  color: var(--lamp-muted);
+  font-size: 13px;
+}
+.lantern-panel .lamp-secondary details {
+  max-width: 100%;
+  margin: 0;
+}
+.lantern-panel .lamp-secondary summary {
+  color: var(--lamp-muted);
+}
+.lantern-panel .lamp-prior,
+.lantern-panel .lamp-success {
+  background: var(--lamp-tint);
+  padding: 14px 16px;
+  border-radius: 7px;
+  margin-bottom: 12px;
+}
+.lantern-panel a {
+  color: var(--lamp-accent);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  display: inline-block;
+  margin: 6px 12px 6px 0;
+}
+.lantern-panel a:hover {
+  text-decoration: underline;
+}
+.lantern-panel .lamp-success {
+  margin-top: 24px;
+  padding: 22px;
+}
+.lantern-panel .lamp-success h3 {
+  color: var(--lamp-accent);
+  font-size: 15px;
+}
+.lantern-panel .lamp-success p {
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.lantern-panel .lamp-preview iframe {
+  height: 195px;
+  background: #fff;
+}
+.lantern-panel .lamp-confirm {
+  border-radius: 8px;
+}
+.lantern-panel .lamp-dynamic,
+.lantern-panel .lamp-recovery,
+.lantern-panel .lamp-destination-plan {
+  border-radius: 6px;
+}
+.lantern-panel .lamp-dynamic {
+  border-color: var(--lamp-accent);
+}
+.lantern-panel :focus-visible {
+  outline-color: var(--lamp-accent);
+}
+.lantern-panel .lamp-check {
+  align-items: center;
+  gap: 8px;
+}
+.lantern-panel input[type="checkbox"] {
+  min-height: 16px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--lamp-accent);
+}
+.lantern-panel .lamp-heading {
+  padding-top: 4px;
+}
+.lantern-panel .lamp-heading small {
+  color: var(--lamp-muted);
+}
+.lantern-panel .lamp-waiting {
+  flex-wrap: wrap;
+}
+.lantern-panel .lamp-waiting > div {
+  flex: 1 1 200px;
+}
+@media (max-width: 590px) {
+  .lantern-panel {
+    padding: 0 14px 14px;
+  }
+  .lantern-panel nav {
+    gap: 4px 12px;
+  }
+  .lantern-panel nav button {
+    font-size: 12px;
+    padding: 7px 0;
+  }
+  .lantern-panel label:not(.lamp-check) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .lantern-panel .lamp-actions button {
+    width: 100%;
+  }
+  .lantern-panel .lamp-success {
+    padding: 14px;
+  }
+}
+.b3-dialog__container:has(.lantern-panel) .b3-dialog__header {
+  color: var(--b3-theme-on-background);
+  background: var(--b3-theme-surface);
+}
+.lantern-panel a.lamp-primary {
+  background: var(--lamp-accent);
+  color: var(--b3-theme-on-primary, #fff);
+  border-radius: 5px;
+  padding: 8px 16px;
+  font-weight: 600;
+}
+.lantern-panel .lamp-record {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--lamp-line);
+}
+.lantern-panel .lamp-record > details {
+  margin: 0;
+  color: var(--lamp-muted);
+}
+.lantern-panel .lamp-url {
+  margin: 8px 0 0;
+  font-size: 13px;
+  user-select: all;
+}
+.lantern-panel .lamp-connection summary {
+  margin-block: 12px;
+  color: var(--lamp-muted);
+}
+.lantern-panel .lamp-management h3,
+.lantern-panel .lamp-batch h3,
+.lantern-panel .lamp-history h3 {
+  margin-bottom: 14px;
+}
+.lantern-panel .lamp-compose.lamp-awaiting {
+  padding-block: 12px;
+}
+.lantern-panel .lamp-awaiting > details {
+  margin-top: 18px;
+  border-top: 1px solid var(--lamp-line);
+  padding-top: 4px;
+}
+.lantern-panel .lamp-awaiting > strong {
+  display: inline-block;
+  font-family: var(--b3-font-family-code, monospace);
+  font-size: 18px;
+  margin: 8px 14px 8px 0;
+  letter-spacing: 0.04em;
+}
+.lantern-panel .lamp-success .lamp-url {
+  width: 100%;
+  font-family: var(--b3-font-family-code, monospace);
+  font-size: 13px;
+}
+.lantern-panel .lamp-change-source,
+.lantern-panel .lamp-sync-options {
+  font-size: 13px;
+  color: var(--lamp-muted);
+  margin: 4px 0;
+}
+.lantern-panel .lamp-sync-options[open],
+.lantern-panel .lamp-change-source[open] {
+  padding: 6px 12px;
+  background: var(--lamp-tint);
+  border-radius: 6px;
+}
+.lantern-panel .lamp-record {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.lantern-panel .lamp-record > strong {
+  width: 100%;
+}
+.lantern-panel .lamp-record > p,
+.lantern-panel .lamp-record > button,
+.lantern-panel .lamp-record > a {
+  margin: 0;
+}
+.lantern-panel .lamp-record > p {
+  margin-right: auto;
+}
+.lantern-panel .lamp-record > details[open] {
+  width: 100%;
+}
+.lantern-panel .lamp-targets .lamp-check {
+  flex-wrap: wrap;
+}
+.lantern-panel .lamp-targets .lamp-check small {
+  display: block;
+  max-width: 100%;
+  margin-left: 24px;
+  overflow-wrap: anywhere;
+}

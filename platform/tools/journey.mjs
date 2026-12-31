@@ -109,7 +109,9 @@ export async function journey({ p, api, Actor, pass, book, box, tap, base }) {
       Reauth: pass,
     });
   const select = async (labels, kind = "doc", missing = false) => {
-    await tap("选稿与发布");
+    await tap("批量发布");
+    if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+      await box.getByText("切换来源", { exact: true }).click();
     await box.locator("select").first().selectOption(book);
     await box.getByLabel("当前文档 ID").fill(guide);
     await box.locator("select").nth(1).selectOption(kind);
@@ -159,7 +161,8 @@ export async function journey({ p, api, Actor, pass, book, box, tap, base }) {
     }
   };
   const scan = async () => {
-    await tap("选稿与发布");
+    await tap("任务与同步");
+    await box.getByText("同步管理", { exact: true }).click();
     await tap("完整核对已发布来源");
     await box
       .locator("[role=status]")
@@ -313,6 +316,8 @@ export async function journey({ p, api, Actor, pass, book, box, tap, base }) {
       .click();
     await tap("连接平台");
     await box.locator("input[type=url]").fill(base);
+    if (await box.getByText("更换平台或重新配对").isVisible())
+      await box.getByText("更换平台或重新配对").click();
     await box.getByRole("button", { name: /申请配对/ }).click();
     await box.getByText("检查授权", { exact: true }).waitFor();
     const code = (await box.locator("strong").first().innerText())
@@ -330,7 +335,11 @@ export async function journey({ p, api, Actor, pass, book, box, tap, base }) {
     });
     await grant(right, replacement);
     await tap("检查授权");
-    await box.locator("select").first().waitFor();
+    await p
+      .locator(".lantern-panel[aria-busy=true]")
+      .waitFor({ state: "detached" });
+    await tap("批量发布");
+    await box.locator(".lamp-change-source").waitFor();
     assert(!(await box.innerText()).includes("旅程甲站"));
   }
   await change(guide, "暮雪");

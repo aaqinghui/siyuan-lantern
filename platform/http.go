@@ -69,7 +69,7 @@ const publicationContract = "1.4-content1-rules3-birth-cells-checks-preview-edit
 
 func contract() M {
 	return M{
-		"Major": 1, "Minor": 4, "Content": 1, "Rules": 3,
+		"SingleShare": true, "Major": 1, "Minor": 4, "Content": 1, "Rules": 3,
 		"Capabilities": []string{"birth", "cells", "checks", "preview", "edits", "delete-witness", "diff", "guardrefs", "selection"},
 	}
 }
@@ -235,7 +235,7 @@ func (e *Engine) snapshot(p Principal, v View, n int64) M {
 		devices := []M{}
 		e.auth.Lock()
 		for _, d := range s.Devices {
-			devices = append(devices, M{"ID": d.ID, "Name": d.Name, "Status": d.Status, "Created": d.Created, "Until": d.Until, "Online": e.auth.online[d.ID], "LastCheck": e.latestReport(s, d), "Grants": d.Grants, "Origin": d.Origin})
+			devices = append(devices, M{"ID": d.ID, "Name": d.Name, "Requested": d.Requested, "RequestedAt": d.RequestedAt, "Status": d.Status, "Created": d.Created, "Until": d.Until, "Online": e.auth.online[d.ID], "LastCheck": e.latestReport(s, d), "Grants": d.Grants, "Origin": d.Origin})
 		}
 		e.auth.Unlock()
 		sort.Slice(devices, func(i, j int) bool { return devices[i]["Created"].(int64) > devices[j]["Created"].(int64) })
@@ -247,6 +247,23 @@ func (e *Engine) snapshot(p Principal, v View, n int64) M {
 		out["Maintenance"] = e.report()
 	} else {
 		out["New"] = s.grant(p.ID, "new")
+		out["DeviceUntil"] = p.Until
+		out["Requested"] = s.Devices[p.ID].Requested
+		// Only expose the same live results that this creator may still query.
+		created := map[string]M{}
+		for _, op := range s.Ops {
+			if op.Action != "begin" || op.Intent.Target != "new" || !op.Intent.Single || len(op.Intent.Sources) != 1 || !canSeeOperation(s, p.ID, op) || op.State != "done" {
+				continue
+			}
+			src := op.Intent.Sources[0]
+			if prior := created[src]; prior != nil && prior["Effective"].(int64) >= op.Effective {
+				continue
+			}
+			if r, x := e.operationView(v, p, op, n); x == nil && r["Available"] == true {
+				created[src] = M{"URL": r["URL"], "Target": op.Target, "Effective": op.Effective, "Deadline": r["Deadline"]}
+			}
+		}
+		out["CreatedShares"] = created
 		var rules []Observer
 		orders := map[string]int64{}
 		for _, rule := range s.Observers {
@@ -347,6 +364,28 @@ func (e *Engine) api(w http.ResponseWriter, r *http.Request, v View, t int64, pa
 		}
 	}
 	switch a.Action {
+	case "requestShare":
+		if admin || !documentID.MatchString(a.Source) {
+			return nil, denied
+		}
+		// An authenticated device can request one document only. A request
+		// never changes any right. Compare the old ID to refuse stale retries.
+		if !e.auth.limit(r, "requestShare", 30) {
+			return nil, limited
+		}
+		err := e.write(Change{Action: a.Action, Actor: p.ID, Apply: func(next *State, now int64) error {
+			if err := p.check(next, now); err != nil {
+				return err
+			}
+			d := next.Devices[p.ID]
+			if d.Requested != a.Root && d.Requested != a.Source {
+				return conflict
+			}
+			d.Requested = a.Source
+			d.RequestedAt = now
+			return nil
+		}})
+		return M{"OK": err == nil}, err
 	case "maintenanceStatus":
 		if !admin {
 			return nil, denied
@@ -397,7 +436,13 @@ func (e *Engine) api(w http.ResponseWriter, r *http.Request, v View, t int64, pa
 	case "challenge", "observe":
 		return e.observe(p, a)
 	case "logout":
-		e.auth.logout(r)
+		if !admin {
+			return nil, denied
+		}
+		if err := e.forget(r, v.S); err != nil {
+			return nil, err
+		}
+		http.SetCookie(w, authorCookie("", v.S, -1))
 		return M{"OK": true}, nil
 	}
 	if admin {

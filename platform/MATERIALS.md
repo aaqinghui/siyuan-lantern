@@ -1,13 +1,13 @@
 # 材料、来源与授权范围
 
-许可核对日为 2026-12-30，当前目标为 `0.5.3` 候选。自有部分由 `aaqinghui` 确认有权按 [MIT](../LICENSE) 授权，包含商用许可与保留声明义务。公开插件包与私人商店共用同一份 ZIP，服务和镜像仅按自管、私有渠道核对。授权范围与实际执行分开记录。2026-12-31 已公开首批源码，尚未发布插件包或分发服务镜像。
+许可核对日为 2026-12-30，当前目标为 `0.6.0` 候选。自有部分由 `aaqinghui` 确认有权按 [MIT](../LICENSE) 授权，包含商用许可与保留声明义务。公开插件包与私人商店共用同一份 ZIP，服务和镜像仅按自管、私有渠道核对。授权范围与实际执行分开记录。本轮仅构建本机 0.6.0 候选，未作新的发布或渠道授权。
 
 ## 审查对象
 
 | 对象 | 本地证据 | 结论与下一步 |
 | --- | --- | --- |
 | 源码、文档、测试及工作流 | [逐件摘要](../review/files.json)、[平台来源表](verification/origins.json) | [自有部分声明](../review/OWNERSHIP.md)按项目方确认的范围登记。第三方材料依其原条款，不代其他贡献人确认 |
-| 插件 ZIP | [打包程序](tools/plugin.mjs)、[主机替身短测](tools/smoke-package.mjs)、[清单核对](../ops/contract.py) | `plugin.json` 署名 `aaqinghui`，URL 为 `https://github.com/aaqinghui/siyuan-lantern`。六个普通文件，包内 README 含完整 MIT 文本。当前构建实际编入七个项目内 TS/CSS 模块，运行时唯一外部依赖为宿主提供的 `siyuan`。模块图和外部依赖均复查，未将 SDK 或主题放入包内 |
+| 插件 ZIP | [打包程序](tools/plugin.mjs)、[主机替身短测](tools/smoke-package.mjs)、[清单核对](../ops/contract.py) | `plugin.json` 署名 `aaqinghui`，URL 为 `https://github.com/aaqinghui/siyuan-lantern`。六个普通文件，包内 README 含完整 MIT 文本。当前构建实际编入八个项目内 TS/CSS 模块，运行时唯一外部依赖为宿主提供的 `siyuan`。模块图和外部依赖均复查，未将 SDK 或主题放入包内 |
 | 自管服务与管理前端 | [Go 原声明生成](tools/notices.go)、[管理端通知](vite.config.ts) | 项目许可与 Vue 组件各自的 MIT 文本可在管理入口的 `/admin/NOTICE-ui.txt` 查阅。Go、各模块、SQLite 和时区来源独立保留 |
 | 两份 Linux 镜像 | [材料记录](verification/runtime.json)、[逐层核对](tools/runtime_image.py) | 每架构 14 个普通文件，保留项目、Go、Web、两份 musl 与 Zig 共六份通知。仅核对私有使用，工作流拒绝公开可见的注册包 |
 | 私人商店 | [商店适配器](../ops/market.py) | 经正式发行与服务健康核验后，按精确版本与摘要同步公开 Release 的同一份 ZIP。该渠道不改变公开附件的可见性 |

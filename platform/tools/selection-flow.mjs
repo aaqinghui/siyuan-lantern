@@ -51,7 +51,9 @@ export async function selectionFlow({
   const first = await init("选格甲处"),
     second = await init("选格乙处");
   const choose = async (id, kind = "doc", both = true) => {
-    await tap("选稿与发布");
+    await tap("批量发布");
+    if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+      await box.getByText("切换来源", { exact: true }).click();
     await box.locator("select").first().selectOption(book);
     await box.getByLabel("当前文档 ID").fill(id);
     await box.locator("select").nth(1).selectOption(kind);
@@ -88,7 +90,8 @@ export async function selectionFlow({
     }
   };
   const check = async () => {
-    await tap("选稿与发布");
+    await tap("任务与同步");
+    await box.getByText("同步管理", { exact: true }).click();
     await tap("完整核对已发布来源");
     await box
       .locator("[role=status]")
@@ -376,7 +379,7 @@ export async function selectionFlow({
     .locator("[data-topbar-entry='plugin:siyuan-lantern:lantern']")
     .first()
     .click();
-  await box.getByRole("button", { name: "选稿与发布" }).waitFor();
+  await box.getByRole("button", { name: "批量发布" }).waitFor();
   await choose(table);
   await box
     .locator(".lamp-dynamic")

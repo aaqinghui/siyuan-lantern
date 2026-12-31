@@ -96,7 +96,8 @@ export async function review({ p, api, Actor, pass, book, box, tap }) {
   );
   await flush();
   const check = async () => {
-    await tap("选稿与发布");
+    await tap("任务与同步");
+    await box.getByText("同步管理", { exact: true }).click();
     await tap("完整核对已发布来源");
     await box
       .locator("[role=status]")
@@ -104,16 +105,21 @@ export async function review({ p, api, Actor, pass, book, box, tap }) {
       .waitFor({ timeout: 20000 });
   };
   const choose = async (id, kind, where = "逐篇手册", follow = false) => {
-    await tap("选稿与发布");
+    await tap("批量发布");
+    if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+      await box.getByText("切换来源", { exact: true }).click();
     await box.locator("select").first().selectOption(book);
     await box.getByLabel("当前文档 ID").fill(id);
     await box.locator("select").nth(1).selectOption(kind);
     for (const dest of Array.isArray(where) ? where : [where])
-      await box
-        .locator("label.lamp-check")
-        .filter({ hasText: dest })
-        .first()
-        .click();
+      if (dest.startsWith("target:"))
+        await box.locator('[data-destination="' + dest.slice(7) + '"]').click();
+      else
+        await box
+          .locator("label.lamp-check")
+          .filter({ hasText: dest })
+          .first()
+          .click();
     if (follow) await box.getByLabel("跟随来源，默认固定快照").check();
     await tap("检查变化与范围");
     await box
@@ -302,7 +308,7 @@ export async function review({ p, api, Actor, pass, book, box, tap }) {
     .locator(".lamp-differences .lamp-waiting")
     .filter({ hasText: "正文有变化" });
   assert.equal(await differences.count(), 2);
-  await choose(ref, "doc", ["逐篇手册", follow.ID.slice(0, 7)]);
+  await choose(ref, "doc", ["逐篇手册", "target:" + follow.ID]);
   await dependency.locator("summary").click();
   const rules = dependency.getByLabel("设为必要依赖", { exact: false });
   assert.equal(await rules.count(), 2);

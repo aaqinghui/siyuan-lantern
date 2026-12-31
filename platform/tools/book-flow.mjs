@@ -126,7 +126,9 @@ export async function bookFlow({ p, api, Actor, pass, box, tap }) {
       Observer: { Root: book, Device: Actor, Class },
       Reauth: pass,
     });
-  await tap("选稿与发布");
+  await tap("批量发布");
+  if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+    await box.getByText("切换来源", { exact: true }).click();
   await box.locator("select").first().selectOption(book);
   await box.locator("select").nth(1).selectOption("book");
   await box.getByText("手册 · 整本核对", { exact: false }).click();
@@ -216,7 +218,8 @@ export async function bookFlow({ p, api, Actor, pass, box, tap }) {
         .locator("[data-topbar-entry='plugin:siyuan-lantern:lantern']")
         .first()
         .click();
-    await tap("选稿与发布");
+    await tap("任务与同步");
+    await box.getByText("同步管理", { exact: true }).click();
     await tap("完整核对已发布来源");
     await box
       .locator("[role=status]")
