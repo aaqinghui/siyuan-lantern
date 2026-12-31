@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract import COMMIT, REPO, REPOSITORY_ID, Refuse, parse_json, require, version
 from gate import ROOT, discover, source
 
-OWNER_ID = 152708106
-CONTEXTS = {"verify (amd64, ubuntu-24.04)", "verify (arm64, ubuntu-24.04-arm)"}
+from ci import CONTEXTS, OWNER_ID, check_approved_run
+
 ENVIRONMENTS = ("private-package", "release-draft", "production")
 
 
@@ -169,40 +169,6 @@ def rules_ok(rulesets):
         else:
             return False
     return found == required
-
-
-def check_approved_run(api, commit):
-    runs = api(
-        "/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=" + commit
-    )
-    latest = max(runs["workflow_runs"], key=lambda r: r["run_number"])
-    if not (
-        latest["head_sha"] == commit
-        and latest["head_branch"] == "main"
-        and latest["path"] == ".github/workflows/check.yml"
-        and latest["event"] == "push"
-        and latest["conclusion"] == "success"
-        and type(latest["id"]) is int
-    ):
-        return False
-    jobs = api("/actions/runs/" + str(latest["id"]) + "/jobs")["jobs"]
-    if len(jobs) != 2 or {row["name"] for row in jobs} != CONTEXTS:
-        return False
-    for row in jobs:
-        arch = "amd64" if "amd64" in row["name"] else "arm64"
-        runner = "ubuntu-24.04" if arch == "amd64" else "ubuntu-24.04-arm"
-        if (
-            row["head_sha"] != commit
-            or row["conclusion"] != "success"
-            or row["labels"] != [runner]
-        ):
-            return False
-        for name in ("Run bash ops/check.sh", f'Run bash ops/native.sh "{arch}"'):
-            if [
-                step["conclusion"] for step in row["steps"] if step["name"] == name
-            ] != ["success"]:
-                return False
-    return True
 
 
 def check(commit, api=get):

@@ -234,7 +234,15 @@ def others(check, prepare, archive):
         and prepare["permissions"] == archive["permissions"] == {},
         "unexpected workflow defaults",
     )
-    flat_policy(check, {"verify": (READ, None)})
+    inspect = {**READ, "actions": "read"}
+    flat_policy(check, {
+        "evidence": (inspect, None), "test": (READ, None), "verify": (READ, None),
+    })
+    exact_condition(check["jobs"]["evidence"]["if"],
+                    "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+    require(check["jobs"]["verify"]["needs"] == ["evidence", "test"]
+            and check["jobs"]["verify"]["if"] == "always()",
+            "both protected checks must aggregate all results")
     flat_policy(archive, {"archive": ({**READ, "attestations": "read"}, None)})
     require(archive["on"] == {"workflow_dispatch": ""}, "history must be manual only")
     exact_condition(
@@ -257,7 +265,7 @@ def others(check, prepare, archive):
     flat_policy(
         prepare,
         {
-            "check": (READ, None),
+            "check": (inspect, None),
             "image": (READ, "private-package"),
             "index": (READ, "private-package"),
             "draft": (DRAFT, "release-draft"),

@@ -8,12 +8,12 @@ from unittest.mock import patch
 from contract import REPO, REPOSITORY_ID, Refuse
 from release_check import (
     check,
-    CONTEXTS,
     ENVIRONMENTS,
     OWNER_ID,
     environment_ok,
     rules_ok,
 )
+from test_ci import fixture
 from test_release import ROOT, SHA, V
 
 
@@ -159,46 +159,8 @@ class Preflight(TestCase):
                         for w in ("check", "prepare", "promote")
                     ]
                 }
-            if path.startswith("/actions/workflows/check.yml/runs?"):
-                return {
-                    "workflow_runs": [
-                        {
-                            "run_number": 1,
-                            "id": 101,
-                            "head_sha": SHA,
-                            "path": ".github/workflows/check.yml",
-                            "head_branch": "main",
-                            "event": "push",
-                            "conclusion": "success",
-                        }
-                    ]
-                }
-            if path == "/actions/runs/101/jobs":
-                return {
-                    "jobs": [
-                        {
-                            "name": n,
-                            "conclusion": "success",
-                            "head_sha": SHA,
-                            "labels": [
-                                "ubuntu-24.04" if "amd64" in n else "ubuntu-24.04-arm"
-                            ],
-                            "steps": [
-                                {
-                                    "name": "Run bash ops/check.sh",
-                                    "conclusion": "success",
-                                },
-                                {
-                                    "name": 'Run bash ops/native.sh "amd64"'
-                                    if "amd64" in n
-                                    else 'Run bash ops/native.sh "arm64"',
-                                    "conclusion": "success",
-                                },
-                            ],
-                        }
-                        for n in CONTEXTS
-                    ]
-                }
+            if path in fixture(SHA):
+                return fixture(SHA)[path]
             if path == "/immutable-releases":
                 return {"enabled": True}
             if path == "/git/matching-refs/tags/v" + V:
@@ -215,8 +177,8 @@ class Preflight(TestCase):
                     return [{"ref": "refs/tags/v" + V}]
                 if path.startswith("/environments/"):
                     raise Refuse("not visible")
-                if path == "/actions/runs/101/jobs":
-                    return {"jobs": data(path)["jobs"][:1]}
+                if path == "/actions/runs/44/jobs":
+                    return {"total_count": 1, "jobs": data(path)["jobs"][:1]}
                 return data(path)
 
             result = check(SHA, altered)

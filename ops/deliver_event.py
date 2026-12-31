@@ -11,7 +11,7 @@ from contract import (ASSETS, REPO, REPOSITORY_ID, PROMOTE_WORKFLOW_ID, canonica
                       require, sha)
 from github_release import Github, run
 from registry import Registry, MANIFEST, descriptor
-from release_check import check_approved_run
+from ci import evidence
 
 ROOT = Path(os.environ.get("RUNNER_TEMP", "/nonexistent"))
 
@@ -41,14 +41,14 @@ def proofs(data):
         return packet.encode(value)
 
 
-def collect(gh, rid):
+def collect(gh, rid, *, predecessor=None):
     remote = gh.api("releases/" + str(rid))
     bundle = gh.fetch(rid)
     gh.verify(*bundle)
     meta, raw, package, receipt = bundle
-    require(gh.receipt_count(receipt) >= 2 and
-            check_approved_run(lambda x: gh.api(x.lstrip("/")), meta["commit"]),
-            "missing trusted CI or promotion")
+    require(gh.receipt_count(receipt) >= 2, "missing promotion")
+    require(predecessor is None or predecessor == meta["version"], "wrong predecessor version")
+    evidence(lambda x: gh.api(x.lstrip("/")), meta["commit"], predecessor=predecessor)
     release = {k: remote[k] for k in ("id", "tag_name", "draft", "prerelease", "published_at", "immutable")}
     release["assets"] = [{k: a[k] for k in ("name", "size", "digest", "id", "state")} for a in remote["assets"]]
     files = {"release.json": raw, "package.zip": package}
@@ -71,7 +71,7 @@ def stage():
     meta = packet.release(current)[0]
     require(meta["commit"] == commit and gh.pending(meta["previous"]) == rid, "queue changed")
     older = gh.api("releases/tags/v" + meta["previous"])
-    before = collect(gh, older["id"])
+    before = collect(gh, older["id"], predecessor=meta["previous"])
     require(gh.api("compare/" + before["commit"] + "..." + commit)["status"] == "ahead",
             "unrelated predecessor")
     pair = [before, current]

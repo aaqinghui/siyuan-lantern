@@ -10,7 +10,7 @@
 
 | 时点 | 运行内容 | 允许的影响 |
 | --- | --- | --- |
-| PR、主线变动、预发布标签 | [check.yml](../.github/workflows/check.yml) | 托管临时机只读检出，编译、隔离浏览器、原生两架构容器和合成接口测试，不使用生产凭据 |
+| PR、主线变动、预发布标签 | [check.yml](../.github/workflows/check.yml) | 通用检查与双架构短验并行，主线[核验同树证据或补验](RELEASE.md)，不使用生产凭据 |
 | 受保护的稳定标签 | [prepare.yml](../.github/workflows/prepare.yml) | 确认仓库 ID、主线祖先、精确 `vX.Y.Z` 与权利范围。复验最终容器，通过专用私有 OCI 端点传输已验镜像并生成双架构索引。核对三个独立构建输出的插件摘要一致，签发来源证明，将 `package.zip`、`release.json`、双架构物料清单和 `SHA256SUMS` 放入草稿。上传后读回五件附件的唯一 ID、大小和摘要，签发 `draft-assets.json` 的证明，不会自动把草稿改为公开 |
 | 主人发布稳定版 | [promote.yml](../.github/workflows/promote.yml) | 只接收拥有者的 `published` 事件，要求受保护的稳定标签、对应主线提交的双架构 CI 成功及无密钥的自动晋级环境。排除草稿、预发布及其他来源。复核五件不可变附件、来源和草稿清单证明，为同样内容的 `promotion.json` 从独立工作流签发晋级证明。服务器不接收入站命令 |
 | 可选事件投递 | [deliver_event.py](deliver_event.py)、[event_packet.py](event_packet.py) | 仅由独立投递作业提交已签发事件，接收端按最终清单变化启动既有受限更新单元。未核准通道时保持关闭 |
