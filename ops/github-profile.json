@@ -126,5 +126,19 @@
       "protected_branches": false,
       "custom_branch_policies": true
     }
+  },
+  "event_delivery": {
+    "environment": "release-events",
+    "secret_names": [
+      "LANTERN_EVENT_PASSWORD",
+      "LANTERN_OCI_HOST"
+    ],
+    "tag_policy": {
+      "name": "v*",
+      "type": "tag"
+    },
+    "can_admins_bypass": false,
+    "wait_timer": 0,
+    "reviewers": []
   }
 }

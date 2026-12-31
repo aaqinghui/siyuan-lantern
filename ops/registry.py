@@ -128,6 +128,9 @@ def index_bytes(records):
 
 
 class Registry:
+    base = BASE
+    user = PUBLISHER
+
     def __init__(self, host, password):
         self.repository = registry_repository(host)
         self.host = host
@@ -136,7 +139,7 @@ class Registry:
             "missing protected publisher credential",
         )
         self._authorization = (
-            "Basic " + base64.b64encode((PUBLISHER + ":" + password).encode()).decode()
+            "Basic " + base64.b64encode((self.user + ":" + password).encode()).decode()
         )
         self.context = ssl.create_default_context()
         self._checked = False
@@ -144,7 +147,7 @@ class Registry:
     def request(
         self, method, path, *, auth=True, body=None, media=None, limit=MAX_JSON
     ):
-        require(path == "/v2/" or path.startswith(BASE), "wrong repository")
+        require(path == "/v2/" or path.startswith(self.base), "wrong repository")
         headers = {
             "Accept": MANIFEST + ", " + INDEX + ", */*",
             "Accept-Encoding": "identity",
@@ -162,7 +165,7 @@ class Registry:
             if (
                 method == "PUT"
                 and auth
-                and path.startswith(BASE + "blobs/uploads/")
+                and path.startswith(self.base + "blobs/uploads/")
                 and media == "application/octet-stream"
                 and isinstance(body, bytes)
                 and len(body) > SEND_BLOCK
@@ -244,13 +247,13 @@ class Registry:
         )
         u = urlsplit(location)
         require(
-            (not u.scheme and not u.netloc and location.startswith(BASE))
+            (not u.scheme and not u.netloc and location.startswith(self.base))
             or (u.scheme == "https" and u.netloc == self.host),
             "cross-origin upload refused",
         )
         require(
             re.fullmatch(
-                re.escape(BASE) + r"blobs/uploads/[a-zA-Z0-9_-]{1,128}", u.path
+                re.escape(self.base) + r"blobs/uploads/[a-zA-Z0-9_-]{1,128}", u.path
             )
             and (
                 not u.query
@@ -263,9 +266,9 @@ class Registry:
     def _blob(self, data):
         require(0 < len(data) <= MAX_BLOB, "invalid OCI blob size")
         expected = digest(data)
-        path = BASE + "blobs/" + expected
+        path = self.base + "blobs/" + expected
         self.denied(path)
-        code, headers, _ = self.request("POST", BASE + "blobs/uploads/", body=b"")
+        code, headers, _ = self.request("POST", self.base + "blobs/uploads/", body=b"")
         require(code == 202, "registry upload session refused")
         endpoint = self._upload_path(headers.get("Location"), expected)
         code, headers, _ = self.request(
@@ -278,8 +281,8 @@ class Registry:
         require(self.get(path, expected, len(data)) == data, "blob verification failed")
 
     def _manifest(self, name, raw, media):
-        path = BASE + "manifests/" + name
-        by_digest = BASE + "manifests/" + digest(raw)
+        path = self.base + "manifests/" + name
+        by_digest = self.base + "manifests/" + digest(raw)
         self.denied(path)
         self.denied(by_digest)
         code, headers, _ = self.request("PUT", path, body=raw, media=media)

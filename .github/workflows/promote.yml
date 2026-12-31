@@ -46,3 +46,62 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/promotion.json
           create-storage-record: false
+      - name: Reverify both immutable releases and build the event
+        id: dispatch
+        if: steps.receipt.outputs.sign == 'true' && vars.LANTERN_EVENTS_ENABLED == '1' && github.run_attempt == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -I -B ops/deliver_event.py stage
+      - name: Sign the bounded release event
+        if: steps.dispatch.outcome == 'success'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/dispatch.json
+          create-storage-record: false
+      - name: Collect the public event proof
+        if: steps.dispatch.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -I -B ops/deliver_event.py seal
+      - name: Transfer signed bytes only
+        if: steps.dispatch.outcome == 'success'
+        id: event_file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lantern-event-${{ github.run_id }}
+          path: ${{ runner.temp }}/lantern.event
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      event_id: ${{ steps.event_file.outputs.artifact-id }}
+  deliver:
+    if: >-
+      needs.authorize.result == 'success' && needs.authorize.outputs.event_id != '' &&
+      vars.LANTERN_EVENTS_ENABLED == '1' && github.run_attempt == '1' &&
+      github.event.action == 'published' && github.ref_protected &&
+      startsWith(github.ref, 'refs/tags/v') && github.event.release.tag_name == github.ref_name &&
+      !github.event.release.draft && !github.event.release.prerelease &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    needs: authorize
+    runs-on: ubuntu-24.04
+    environment: release-events
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.authorize.outputs.event_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Deposit signed event in the event-only namespace
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          EVENT_HOST: ${{ secrets.LANTERN_OCI_HOST }}
+          EVENT_PASSWORD: ${{ secrets.LANTERN_EVENT_PASSWORD }}
+        run: python3 -I -B ops/deliver_event.py send

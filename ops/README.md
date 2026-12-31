@@ -4,6 +4,8 @@
 
 **先确定安装策略。** 默认保留原有备份、演练与回退机制。只在全新安装上可选择[显式无备份](ORIGINAL.md)，沿用以下通用流程与首次接入第 1 至 4 项，改按专用两卷模板和更新单元操作。磁盘损坏无法恢复数据。无备份实例没有密钥、恢复点或回退授权，不得套用默认模式的停机备份和恢复步骤。
 
+[0.5.3 正式发行](https://github.com/aaqinghui/siyuan-lantern/releases/tag/v0.5.3) 已锁定。新增的[可选事件投递和历史取证](RELEASE.md) 分开授权。历史取证只允许单独手动运行，不能作为发布自动步骤。事件路径与原轮询方式互斥。
+
 ## 按哪个顺序运行
 
 | 时点 | 运行内容 | 允许的影响 |
@@ -11,6 +13,7 @@
 | PR、主线变动、预发布标签 | [check.yml](../.github/workflows/check.yml) | 托管临时机只读检出，编译、隔离浏览器、原生两架构容器和合成接口测试，不使用生产凭据 |
 | 受保护的稳定标签 | [prepare.yml](../.github/workflows/prepare.yml) | 确认仓库 ID、主线祖先、精确 `vX.Y.Z` 与权利范围。复验最终容器，通过专用私有 OCI 端点传输已验镜像并生成双架构索引。核对三个独立构建输出的插件摘要一致，签发来源证明，将 `package.zip`、`release.json`、双架构物料清单和 `SHA256SUMS` 放入草稿。上传后读回五件附件的唯一 ID、大小和摘要，签发 `draft-assets.json` 的证明，不会自动把草稿改为公开 |
 | 主人发布稳定版 | [promote.yml](../.github/workflows/promote.yml) | 只接收拥有者的 `published` 事件，要求受保护的稳定标签、对应主线提交的双架构 CI 成功及无密钥的自动晋级环境。排除草稿、预发布及其他来源。复核五件不可变附件、来源和草稿清单证明，为同样内容的 `promotion.json` 从独立工作流签发晋级证明。服务器不接收入站命令 |
+| 可选事件投递 | [deliver_event.py](deliver_event.py)、[event_packet.py](event_packet.py) | 仅由独立投递作业提交已签发事件，接收端按最终清单变化启动既有受限更新单元。未核准通道时保持关闭 |
 | 主机轮询 | [controller.py](controller.py)、[host.py](host.py) | 从已采纳版本起按 SemVer 选择下一条稳定版。复核 GitHub 仓库数字 ID、Release ID、标签实际指向的提交、附件 ID、大小、SHA-256 和两条受信工作流，再执行单实例升级 |
 | 服务确认健康后 | [market.py](market.py) | Hermes 重新核实 ZIP 与商店目录，必要时上传同一字节，并独立回查索引、下载件和旧客户端更新结果。客户端仍需手动更新 |
 

@@ -1,0 +1,45 @@
+# Insert before the fallback in the existing private gateway route.
+# Dedicated, non-personal credential; no rights under siyuan-lantern-runtime.
+# No cross-repository mount or arbitrary query parameter is accepted.
+@event_query {
+    path /v2/siyuan-lantern-events/*
+    expression `{http.request.uri.query} != "" && !({http.request.method} == "PUT" && {http.request.uri.path}.matches("^/v2/siyuan-lantern-events/blobs/uploads/[a-zA-Z0-9_-]+$") && {http.request.uri.query}.matches("^(_state=[a-zA-Z0-9_-]+(%3D|=){0,2}&)?digest=sha256:[0-9a-f]{64}$"))`
+}
+handle @event_query {
+    respond 403
+}
+@event_read {
+    method HEAD GET
+    path_regexp eventRead ^/v2/siyuan-lantern-events/(manifests/(dispatch-v1|sha256:[a-f0-9]{64})|blobs/sha256:[a-f0-9]{64})$
+}
+@event_write {
+    method POST PUT
+    path_regexp eventWrite ^/v2/siyuan-lantern-events/(blobs/uploads/[a-zA-Z0-9_-]*|manifests/dispatch-v1)$
+}
+handle @event_read {
+    basic_auth bcrypt lantern-oci {
+        lantern-delivery {$LANTERN_EVENT_HASH}
+    }
+    reverse_proxy unix//run/lantern-oci-gateway/registry.sock {
+        header_up -Authorization
+        transport http {
+            keepalive off
+            response_header_timeout 60s
+        }
+    }
+}
+handle @event_write {
+    basic_auth bcrypt lantern-oci {
+        lantern-delivery {$LANTERN_EVENT_HASH}
+    }
+    request_body {
+        max_size 8388608
+    }
+    reverse_proxy unix//run/lantern-oci-gateway/registry.sock {
+        header_up -Authorization
+        transport http {
+            keepalive off
+            response_header_timeout 60s
+        }
+    }
+}

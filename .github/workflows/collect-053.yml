@@ -1,0 +1,59 @@
+name: Archive verified v0.5.3 attestations
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: lantern-archive-053
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: >-
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' &&
+      github.event.sender.id == 152708106 &&
+      github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin the original bytes and refresh from the reviewed CLI trust anchors
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/lantern-053"
+          mkdir -m 700 "$dir"
+          cd "$dir"
+          fetch() {
+            curl -q --fail --silent --show-error --location --max-redirs 3 --retry 0 \
+              --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 90 \
+              --max-filesize "$3" --output "$2" "https://github.com/$1"
+          }
+          fetch cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz cli.tar.gz 40000000
+          echo '09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e  cli.tar.gz' | sha256sum -c -
+          tar -xOzf cli.tar.gz gh_2.108.0_linux_amd64/bin/gh > gh
+          echo '2b97bfda7384af0f6015b4dbe90e5179e85d875e0f074d83b29a38c62ac11bba  gh' | sha256sum -c -
+          chmod 500 gh
+          env -i HOME="$dir" PATH=/usr/bin:/bin GH_CONFIG_DIR="$dir/config" GH_NO_UPDATE_NOTIFIER=1 \
+            GH_PROMPT_DISABLED=1 ./gh attestation trusted-root > trusted_root.jsonl
+          test -s trusted_root.jsonl
+          fetch aaqinghui/siyuan-lantern/releases/download/v0.5.3/release.json release.json 909
+          fetch aaqinghui/siyuan-lantern/releases/download/v0.5.3/package.zip package.zip 35031
+      - name: Fetch exactly three fixed subjects without following links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ops/collect_053.py fetch
+      - name: Verify the four statements independently without the repository token
+        run: python3 -I -B ops/collect_053.py verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lantern-053-attestations-${{ github.run_id }}
+          path: ${{ runner.temp }}/lantern-053/verified.tar
+          if-no-files-found: error
+          retention-days: 1
