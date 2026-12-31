@@ -3,13 +3,17 @@
     "sha256": "5937c634e27d80daca395c322755b73c6d295f42ec162f8a6ba5136b1b528fc2",
     "origin": "new"
   },
+  ".github/workflows/collect-053.yml": {
+    "sha256": "88a0dd5f2e5a3f6095581fed859acd25aee9f9e14cee21549c6e4f121e4b198f",
+    "origin": "new"
+  },
   ".github/workflows/prepare.yml": {
     "sha256": "9ac8b2b740c63a0d8332766679df474b2f3c2bc19613b7e0a5c507448c5f3370",
     "origin": "new"
   },
   ".github/workflows/promote.yml": {
-    "sha256": "e6ddb230b0c05b23d7c5d207e567e814a4dae2d37c81f6ed9adc4a8eb811f9b3",
-    "origin": "new"
+    "sha256": "58c4c4b02b1d97dc00f1167c2963f1e56414a51164fd7bffcc989d996a2e1d06",
+    "origin": "modified"
   },
   ".gitignore": {
     "sha256": "35f119373bf7076e7d64898b158a41a86abbf16c53cc83ec4553af447b34f664",
@@ -21,6 +25,10 @@
   },
   "README.md": {
     "sha256": "2386767f26a01c50b591d4db583611d94200855c27d5f0e45e5ffd3148dfaf32",
+    "origin": "new"
+  },
+  "host/events.caddy": {
+    "sha256": "11a2131f49c10d01b327c92f0b1f25e21a3b0cb24f9f9f090302f94b5df5b850",
     "origin": "new"
   },
   "ops/Caddyfile.example": {
@@ -36,12 +44,12 @@
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "431954783b5a56f706427f79f9d13e0a7fda66885feb3cff073d876736fde50f",
-    "origin": "new"
+    "sha256": "0b0211f319811325a66b62f2c8e9a2e197fe615dfe02f90483cbb431dff89c91",
+    "origin": "modified"
   },
   "ops/RELEASE.md": {
-    "sha256": "1346ee6bfc3e39b9452af3bcd35a73347ac2503bfe935a605cce92eedc550846",
-    "origin": "new"
+    "sha256": "0935208079ed22f5f3a675637f19731b75d1a42b7b04295c9fa39b5ac41830df",
+    "origin": "modified"
   },
   "ops/catalog.example.json": {
     "sha256": "b2c7b0cd8be05ebc99b94c3656261aa582fc6ef87dc3ed088bbb1b68aced5cd0",
@@ -57,6 +65,10 @@
   },
   "ops/check_metrics.py": {
     "sha256": "fd9b8fc0593d62439546f2f1eb0a68e05dba9dc7a36ad62d6e7940d7281f09c5",
+    "origin": "new"
+  },
+  "ops/collect_053.py": {
+    "sha256": "f64987ce4a33f3d38ea799dc0aa23113dc5f3e0830481c7aab313d9e989ff3b1",
     "origin": "new"
   },
   "ops/compose.no-backup.yaml": {
@@ -75,13 +87,21 @@
     "sha256": "f44c181c42a610a4e46b36de4b63c71572faa81904bb5b7dd7def6dfbaa0ca8a",
     "origin": "new"
   },
+  "ops/deliver_event.py": {
+    "sha256": "219f112fb6c0f17a2d3f14f8e8077823f1a3d073560001ec39a833f2ae49881b",
+    "origin": "new"
+  },
+  "ops/event_packet.py": {
+    "sha256": "e079fe05f1e63071f69d66ee3e2923b6ac19ece4a993e0491504b1369b837f6b",
+    "origin": "new"
+  },
   "ops/gate.py": {
     "sha256": "1c36e69fa3ffa74e01316bbffb5c6e429eabeaa6f68af6f28e261f6ca8c26163",
     "origin": "new"
   },
   "ops/github-profile.json": {
-    "sha256": "0dfea0690218e571c6d8bc42dfc30030a3f53dc9fb7ca37a403d8edb9f1973fa",
-    "origin": "new"
+    "sha256": "cb71db65b8ca214a032db36fb74e1bed9f8a858fd2649fbcf9212156e274479c",
+    "origin": "modified"
   },
   "ops/github_release.py": {
     "sha256": "0387f3a378faf1753fb6383f970de78cf66d580be5738b3d655c4ea17fc1ddf6",
@@ -164,8 +184,8 @@
     "origin": "new"
   },
   "ops/registry.py": {
-    "sha256": "e1bbbb8adeafb195d4df9b31411d05716c23afb41ef99702c7fd9d9d31092f0f",
-    "origin": "new"
+    "sha256": "869e5f82102d1f8c33aaf83ac571ea54489545c065103efb31d00588f7f8080b",
+    "origin": "modified"
   },
   "ops/registry.yaml": {
     "sha256": "830120dd9e4de82cdd2a349587154a11f233377968462427bb979f29ed9e5695",
@@ -212,8 +232,8 @@
     "origin": "new"
   },
   "ops/test_promotion.py": {
-    "sha256": "7bd9ab0bbb09d9144713ba43b32345ec84b7be3d3330a328fadaf1783fbfa9e4",
-    "origin": "new"
+    "sha256": "532ebbc2f46995dfe00fcc72ec7e882f29e4232a2643d4de5528ae1bcd52e3fe",
+    "origin": "modified"
   },
   "ops/test_protection_plan.py": {
     "sha256": "136e1ae40196fb5a1be9d906aaf1f9da0ecbdc80bffacccf763d9dc3cb781f7d",
@@ -232,8 +252,8 @@
     "origin": "new"
   },
   "ops/test_registry.py": {
-    "sha256": "8b48bf0487e72edd2e2138a0c148531ea3422dd5dba95930d170639b60cc2e7b",
-    "origin": "new"
+    "sha256": "5f69ab59e9ec977cbf45f2593088765b8608db5593741fa4c8e88a48a4f2dc8c",
+    "origin": "modified"
   },
   "ops/test_registry_timeout.py": {
     "sha256": "95481cbb2b03d87f2d5afdbd4b2e904ec5626dfcd5238f1d6163661fd3ed42aa",
@@ -257,6 +277,10 @@
   },
   "ops/test_withdrawal.py": {
     "sha256": "ee31878b469f4658fcdddd493e28f0e6eb0d8f115ca9182d9f4c8c1fdb095c6f",
+    "origin": "new"
+  },
+  "ops/workflow_policy.py": {
+    "sha256": "6afbeef2d2325535d2bf4a1859c51408b25e8628c3afc7d6e9548bf71ffa17b3",
     "origin": "new"
   },
   "platform/.dockerignore": {

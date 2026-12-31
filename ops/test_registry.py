@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import gzip
 import io
 import json
@@ -17,6 +18,7 @@ from host import Host
 from push_image import image_bytes, join, stable_context, stage
 from registry import BASE, CHALLENGE, MARKER, Registry, digest, marker
 from test_release import ROOT, RAW, SHA, V
+from workflow_policy import others, promotion, workflow
 
 
 def fixture(arch, compressed=True, bad_layer=False):
@@ -317,21 +319,56 @@ class PrivateRegistryTests(TestCase):
                 stable_context({**env, key: value})
 
     def test_public_workflows_never_get_package_permissions_or_image_artifacts(self):
-        folder = ROOT / ".github/workflows"
-        check, prepare, promote = [
-            (folder / n).read_text()
-            for n in ("check.yml", "prepare.yml", "promote.yml")
+        check, prepare, promote, archive = [
+            workflow(name + ".yml")
+            for name in ("check", "prepare", "promote", "collect-053")
         ]
-        for workflow in (check, prepare, promote):
-            self.assertNotIn("packages:", workflow)
-            self.assertNotIn("pull_request_target", workflow)
-            self.assertNotIn("ghcr.io", workflow)
-        self.assertNotIn("secrets.", check + promote)
-        self.assertNotIn("secrets.", prepare.split("\n  draft:")[1])
-        self.assertEqual(prepare.count("secrets.LANTERN_OCI_PASSWORD"), 2)
-        self.assertEqual(prepare.count("environment: private-package"), 2)
-        self.assertNotIn("*.json", prepare)
-        self.assertNotIn(".tar", prepare)
-        self.assertIn("github.event.created", prepare)
-        self.assertIn("github.ref_protected", prepare)
-        self.assertIn("github.ref_protected", promote)
+        others(check, prepare, archive)
+        promotion(promote)
+        policy = prepare["jobs"]["check"]["if"]
+        self.assertIn("github.event.created", policy)
+        self.assertIn("github.ref_protected", policy)
+        for name in ("image", "index"):
+            job = prepare["jobs"][name]
+            uploads = [
+                s
+                for s in job["steps"]
+                if "actions/upload-artifact@" in s.get("uses", "")
+            ]
+            self.assertEqual(len(uploads), 1)
+            allowed = (
+                [
+                    "${{ runner.temp }}/verified/${{ matrix.arch }}/image.json",
+                    "${{ runner.temp }}/verified/${{ matrix.arch }}/sbom-${{ matrix.arch }}.json",
+                ]
+                if name == "image"
+                else ["${{ runner.temp }}/verified/index/oci.json"]
+            )
+            self.assertEqual(uploads[0]["with"]["path"].splitlines(), allowed)
+        for label, change in (
+            (
+                "archive rerun",
+                lambda a: a["jobs"]["archive"].update({"if": "always()"}),
+            ),
+            ("archive push", lambda a: a["on"].update(push={})),
+            ("archive release", lambda a: a["on"].update(release={})),
+            (
+                "archive secrets",
+                lambda a: a["jobs"]["archive"].update(secrets="inherit"),
+            ),
+            (
+                "archive write",
+                lambda a: a["jobs"]["archive"]["permissions"].update(contents="write"),
+            ),
+        ):
+            modified = copy.deepcopy(archive)
+            change(modified)
+            with self.subTest(label=label), self.assertRaises(Refuse):
+                others(check, prepare, modified)
+        for name in ("image", "index", "draft", "check"):
+            edited = copy.deepcopy(prepare)
+            edited["jobs"][name]["steps"][-1]["env"] = {
+                "EVENT": "${{ secrets.LANTERN_EVENT_PASSWORD }}"
+            }
+            with self.subTest(job=name), self.assertRaises(Refuse):
+                others(check, edited, archive)
