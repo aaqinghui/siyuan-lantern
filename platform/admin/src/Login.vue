@@ -4,6 +4,7 @@ import { post, refresh, run, busy, recovery, notice, error } from "./service";
 const mode = ref("login"),
   proof = ref(""),
   password = ref(""),
+  noBackup = ref(false),
   verified = ref(false);
 const config = reactive({ Name: "我的灯台", Zone: "Asia/Shanghai", Base: "" });
 function submit(draft = false) {
@@ -27,6 +28,7 @@ function submit(draft = false) {
     if (action === "resume") {
       verified.value = true;
       config.Base = res.Base;
+      noBackup.value = res.BackupMode === "disabled";
       if (res.Draft) {
         config.Name = res.Draft.Name;
         config.Zone = res.Draft.Zone;
@@ -77,6 +79,9 @@ function switchMode(m: string) {
           <p>
             管理与分享入口 {{ config.Base
             }}<br />本机地址仅供本地验证，尚未确认外部可达。
+          </p>
+          <p v-if="noBackup" class="warning" role="alert">
+            此安装已停用备份。磁盘损坏无法恢复数据。管理身份恢复证明只能找回登录权限。
           </p>
           <button type="button" @click="submit(true)">
             保存进度

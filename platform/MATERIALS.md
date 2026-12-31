@@ -15,6 +15,8 @@
 
 ## 本次较上版的材料变化
 
+本轮新增双卷模式、只读核验和隔离回归均为项目代码与说明。未增加插件依赖、第三方应用资源、系统包、镜像层来源或新分发渠道。服务仍按架构重建并复核链接输入及许可。版本保持未发布的 `0.5.2`，安装包与上一候选逐字相同。分项摘要仅绑定复审输入，不能替代独立评审或真实发布许可。
+
 基线为 `0.5.1` 本机平台源码快照，SHA-256 为 `82be8322a57fa6b66f26c8338733f1a9760bfb2214acb7ab36480f02cf1bf74e`。平台登记表记录旧摘要、新文件与第三方锁定项。发布树单独登记根文件、运维脚本、测试和工作流。未将本机路径、运行记录、真实工作空间、旧提交元数据、联系人目录或部署实参纳入发布树。
 
 原全量 Alpine 运行层的 16 个 APK 涉及 10 个来源。发行标识、基础布局与密钥材料仍缺独立权属证据。包管理器、BusyBox 与扫描程序涉及 [GPL v2 第 3 节](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html#section3) 的完整对应源码、补丁、接口、构建和安装脚本，证书材料要核对 [MPL 第 3 节](https://www.mozilla.org/en-US/MPL/2.0/) 和 MIT，OpenSSL 依 [Apache 第 4 节](https://www.apache.org/licenses/LICENSE-2.0)，zlib 依[原条款](https://www.zlib.net/zlib_license.html)。这些程序、证书、系统工具及其分发责任未被打包清单自动核准。本版镜像只从固定基底取出 `musl 1.2.6-r7` 的单件运行库，使用[上游完整版权文本](verification/NOTICE-musl.txt)，SHA-256 为 `b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b`。已在保留的源码归档复验一份 APKBUILD 的 SHA-256、15 个配方输入的 SHA-512 及内层 COPYRIGHT。逐件摘要与下载出处见[运行材料](verification/runtime.json)。另核对[构建配方](https://github.com/alpinelinux/aports/blob/68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac/main/musl/APKBUILD)和[上游源码](https://musl.libc.org/releases/musl-1.2.6.tar.gz)及具体加载器适用条款，不将 `musl-utils` 的混合许可套用到整个服务。

@@ -297,7 +297,7 @@ func (e *Engine) command(p Principal, r Request) (any, error) {
 			s.Auth.Generation++
 		case "settings":
 			cfg := r.Settings
-			if len(cfg.Name) > 160 || strings.TrimSpace(cfg.Name) == "" || cfg.Retention < 1 || cfg.Retention > 3650 || cfg.Keep < 1 || cfg.Keep > 90 || cfg.Days < 1 || cfg.Days > 3650 {
+			if len(cfg.Name) > 160 || strings.TrimSpace(cfg.Name) == "" || cfg.Retention < 1 || cfg.Retention > 3650 || (!e.NoBackup && (cfg.Keep < 1 || cfg.Keep > 90)) || (e.NoBackup && (cfg.Keep != 0 || cfg.AutoBackup)) || cfg.Days < 1 || cfg.Days > 3650 {
 				return invalid
 			}
 			if _, x := time.LoadLocation(cfg.Zone); x != nil || cfg.Zone == "" {

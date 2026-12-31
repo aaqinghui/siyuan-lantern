@@ -13,6 +13,7 @@ from contract import (
     REPO,
     REPOSITORY_ID,
     PROMOTE_WORKFLOW_ID,
+    STORAGE,
     checksums,
     ASSETS,
     PLUGIN,
@@ -291,6 +292,10 @@ class Github:
             )
         )
         check_compatibility(policy, meta["version"], meta["previous"])
+        require(
+            canonical(policy.get("storage")) == canonical(meta.get("storage")),
+            "release and reviewed storage policies disagree",
+        )
         require(self.receipt_count(receipt) == 1, "promotion changed during review")
 
         require(
@@ -454,6 +459,10 @@ def assemble():
     compatibility = parse_json(Path("review/compatibility.json").read_bytes())
     previous = compatibility["previous"]
     check_compatibility(compatibility, v, previous)
+    require(
+        canonical(compatibility.get("storage")) == canonical(STORAGE),
+        "storage capability declaration missing or changed",
+    )
     # This job never receives the private publisher's credential.
     from push_image import records
     from registry import digest, index_bytes
@@ -486,6 +495,7 @@ def assemble():
         index=index,
         previous=previous,
         sbom=bom,
+        storage=STORAGE,
     )
     (output / "release.json").write_bytes(canonical(meta))
     (output / "package.zip").write_bytes(pkg)

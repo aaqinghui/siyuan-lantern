@@ -19,6 +19,7 @@ python3 -B platform/tools/verify-docs.py
     ./node_modules/.bin/playwright install --with-deps chromium webkit
   fi
   npm run e2e
+  node tools/no-backup.mjs
 )
 python3 -B ops/gate.py review-build
 python3 -B -m unittest discover -s ops -p 'test_*.py'

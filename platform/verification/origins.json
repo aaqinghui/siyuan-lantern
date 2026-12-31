@@ -80,6 +80,9 @@
     "commands.go": {
       "fromSnapshot": "f44c4b5bda50cefdc791e0a3e3be53567ff25383c577d9e1606fa5ef1c4babf6"
     },
+    "compose.no-backup.yaml": {
+      "record": "依据项目原有 Compose 模板分出独立的本地双卷安装。"
+    },
     "compose.yaml": {
       "fromSnapshot": "06423e92b2915ab92fb75d0853c30ac04136abfa2bb1934a9b05d794ef0f9828"
     },
@@ -254,6 +257,12 @@
     "snapshots.go": {
       "fromSnapshot": "410535755c0b8fcd1223f9b9b8929577b54d87dfb8fdc0ed5d2dc8df95302cfa"
     },
+    "storage_mode.go": {
+      "record": "项目新增的存储模式校验、原卷只读检查和维护门逻辑。"
+    },
+    "storage_mode_test.go": {
+      "record": "项目新增的双卷初始化、模式冲突、连续性、结构和完整性回归，仅使用合成资料。"
+    },
     "store.go": {
       "fromSnapshot": "3cb02c18a0985ecde24221890e150d7e57dd3ce2042de7e98177a84008650e97"
     },
@@ -316,6 +325,9 @@
     },
     "tools/network.mjs": {
       "fromSnapshot": "336f63daf08d71cb9ee5e7028cbcc3fa52eafbe95617eeebf74213e6d7123579"
+    },
+    "tools/no-backup.mjs": {
+      "record": "项目新增的 Chromium 隔离认领与无备份后台短验。"
     },
     "tools/notices.go": {
       "fromSnapshot": "08906595f30410b940dabdba016d42af6f39de578f94a59f77f2ad42cde3ce42"

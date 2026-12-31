@@ -315,6 +315,7 @@ type State struct {
 	Observers           map[string]Observer
 	Facts               map[string]Fact
 	Events              []Event
+	NoBackup            bool `json:"NoBackup,omitempty"`
 }
 
 func (s *State) event(t int64, actor, target, action, src, result string, v int64) {
@@ -345,6 +346,9 @@ func initial(base, claim string, now int64) *State {
 	return &State{Version: 1, Install: id(), Commit: id(), Time: now, Settings: Settings{"灯台", "Asia/Shanghai", base, 30, 7, 7, true, false}, Auth: Credentials{Claim: sum([]byte(claim)), ClaimUntil: now + 1800000, Generation: 1}, Dest: map[string]*Destination{}, Devices: map[string]*Device{}, Ops: map[string]*Operation{}, Barriers: map[string]int64{}, Retired: map[string]bool{}, Observers: map[string]Observer{}, Facts: map[string]Fact{}}
 }
 func (s *State) valid() error {
+	if s.NoBackup && (s.Settings.AutoBackup || s.Settings.Keep != 0) {
+		return storageMismatch
+	}
 	if s.Version != 1 || s.Install == "" || s.Commit == "" || s.Dest == nil || s.Barriers == nil || s.Ops == nil {
 		return errors.New("数据版本或权限记录无效")
 	}

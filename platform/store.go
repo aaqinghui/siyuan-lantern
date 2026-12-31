@@ -16,6 +16,8 @@ import (
 )
 
 type Config struct {
+	NoBackup                                                   bool
+	Gate                                                       string
 	Small                                                      bool
 	Data, Guard, Backups, Base, Listen, TLSCert, TLSKey, Proxy string
 }
@@ -192,6 +194,9 @@ type decision struct {
 func (e *Engine) write(c Change) error {
 	e.writer.Lock()
 	defer e.writer.Unlock()
+	if e.maintenanceClosed() {
+		return locked
+	}
 	v, t, err := e.read()
 	if err != nil {
 		return err
@@ -203,7 +208,7 @@ func (e *Engine) write(c Change) error {
 		}
 		return err
 	}
-	if err = s.valid(); err != nil {
+	if err = s.valid(); err != nil || s.NoBackup != e.NoBackup {
 		return e.fail()
 	}
 	d := decision{Seq: s.Seq + 1, At: t, Commit: id(), Previous: s.Commit, Installation: s.Install, Operation: sum([]byte(key(c.Actor, c.Op))), Target: c.Target, Action: c.Action, Outcome: "accepted", Accepted: v.Stops[c.Stop].At}
@@ -316,6 +321,14 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 func start(cfg Config, init bool) (eng *Engine, err error) {
+	if err = cfg.validateStorage(init); err != nil {
+		return nil, err
+	}
+	if cfg.NoBackup && !init {
+		if _, err = verifyVolumes(cfg, false); err != nil {
+			return nil, storageMismatch
+		}
+	}
 	e := &Engine{searches: make(chan struct{}, 12), permitKey: randBytes(32), Config: cfg, clock: nowMS, stops: map[string]Barrier{}, auth: newSessions()}
 	defer func() {
 		if err != nil {
@@ -331,7 +344,11 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		e.projection.limit = 24 << 20
 	}
 	directories := map[string]bool{}
-	for _, p := range []string{cfg.Data, cfg.Guard, cfg.Backups} {
+	dirs := []string{cfg.Data, cfg.Guard}
+	if !cfg.NoBackup {
+		dirs = append(dirs, cfg.Backups)
+	}
+	for _, p := range dirs {
 		if p == "" {
 			return nil, invalid
 		}
@@ -351,6 +368,14 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		e.locks = append(e.locks, f)
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 			return nil, errors.New("已有实例占用持久卷")
+		}
+	}
+	if cfg.NoBackup && init {
+		for _, p := range dirs {
+			files, x := os.ReadDir(p)
+			if x != nil || len(files) != 1 || files[0].Name() != ".lock" || !files[0].Type().IsRegular() {
+				return nil, storageMismatch
+			}
 		}
 	}
 	if err = os.MkdirAll(filepath.Join(cfg.Data, "objects"), 0700); err != nil {
@@ -376,18 +401,32 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		}
 		claim := id()
 		s := initial(base, claim, nowMS())
+		if cfg.NoBackup {
+			s.NoBackup = true
+			s.Settings.AutoBackup = false
+			s.Settings.Keep = 0
+		}
 		raw := encode(s)
-		if _, err = e.db.Exec("CREATE TABLE current(seq INTEGER PRIMARY KEY,stamp TEXT UNIQUE,data BLOB NOT NULL); CREATE TABLE pending(id INTEGER PRIMARY KEY,proposal BLOB NOT NULL); INSERT INTO current VALUES(0,?,?)", s.Commit, raw); err != nil {
+		if _, err = e.db.Exec(dataSchema+"; INSERT INTO current VALUES(0,?,?)", s.Commit, raw); err != nil {
 			return nil, err
 		}
 		d := decision{Installation: s.Install, Commit: s.Commit, At: s.Time, Outcome: "init", Hash: sum(raw)}
-		if _, err = e.guard.Exec("CREATE TABLE snapshots(id TEXT PRIMARY KEY,seq INTEGER,stamp TEXT,manifest TEXT); CREATE TABLE marker(seq INTEGER,stamp TEXT,floor INTEGER,clean INTEGER,stage TEXT,pending BLOB); CREATE TABLE decisions(seq INTEGER PRIMARY KEY,stamp TEXT UNIQUE,data BLOB); INSERT INTO marker VALUES(0,?,?,1,'ready',NULL); INSERT INTO decisions VALUES(0,?,?)", s.Commit, s.Time, s.Commit, encode(d)); err != nil {
+		schema := guardSchema
+		if !cfg.NoBackup {
+			schema = "CREATE TABLE snapshots(id TEXT PRIMARY KEY,seq INTEGER,stamp TEXT,manifest TEXT); " + schema
+		}
+		if _, err = e.guard.Exec(schema+"; INSERT INTO marker VALUES(0,?,?,1,'ready',NULL); INSERT INTO decisions VALUES(0,?,?)", s.Commit, s.Time, s.Commit, encode(d)); err != nil {
 			return nil, err
 		}
 		if err = privateFile(cfg.Guard, "claim", []byte(claim)); err != nil {
 			return nil, err
 		}
-		if err = privateFile(cfg.Guard, "backup.key", randBytes(32)); err != nil {
+		if cfg.NoBackup {
+			err = privateFile(cfg.Guard, modeMarker, markerFor(s.Install))
+		} else {
+			err = privateFile(cfg.Guard, "backup.key", randBytes(32))
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -401,19 +440,24 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 	if json.Unmarshal(raw, &s) != nil || s.valid() != nil || s.Seq != seq || s.Commit != stamp {
 		return nil, locked
 	}
+	if err = cfg.matchInstallation(&s); err != nil {
+		return nil, err
+	}
 	if base, x := canonical(cfg.Base); x != nil || s.Settings.Base != base {
 		return nil, errors.New("外部管理地址和安装记录不一致")
 	}
 	if err = e.checkJournal(&s); err != nil {
 		return nil, err
 	}
-	if err = e.openJobs(); err != nil {
-		return nil, err
+	if !cfg.NoBackup {
+		if err = e.openJobs(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = e.guard.Exec("UPDATE marker SET clean=0"); err != nil {
 		return nil, err
 	}
-	if available(cfg.Data) > 1024<<20 {
+	if !cfg.NoBackup && available(cfg.Data) > 1024<<20 {
 		e.projection.open(cfg.Data)
 	}
 	e.head = &s

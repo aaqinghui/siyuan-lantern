@@ -164,121 +164,132 @@ function restore() {
 }
 </script>
 <template>
-  <section class="panel">
-    <h2>存储与备份</h2>
+  <section v-if="data?.Maintenance?.Mode === 'disabled'" class="panel">
+    <h2>存储与数据风险</h2>
     <p>
-      数据卷可用
-      <span class="capacity">{{ gib(data!.Maintenance.Free) }}</span> ·
-      备份卷可用
-      <span class="capacity">{{ gib(data!.Maintenance.BackupFree) }}</span>
+      数据卷可用 <span class="capacity">{{ gib(data.Maintenance.Free) }}</span>
     </p>
-    <p>
-      最近尝试 {{ stamp(data!.Maintenance.Attempt) }}<br />最近有效
-      {{ stamp(data!.Maintenance.Valid) }}<br />上次演练
-      {{ stamp(data!.Maintenance.Drill) }}
+    <p role="alert">
+      此实例不生成备份。磁盘损坏无法恢复数据。连续性记录只能核对提交，不能重建内容。
     </p>
-    <p v-if="data!.Maintenance.Error" role="alert">
-      {{ data!.Maintenance.Error }}
-    </p>
-    <div v-if="job?.ID" class="nested job-result" aria-live="polite">
-      <div class="bar">
-        <strong>{{ names[job.Action] }}</strong><span
-          class="badge"
-          :class="{ on: job.State === 'done' }"
-          >{{ interrupted ? "待核实" : job.Phase }}</span
-        >
+  </section>
+  <template v-else>
+    <section class="panel">
+      <h2>存储与备份</h2>
+      <p>
+        数据卷可用
+        <span class="capacity">{{ gib(data!.Maintenance.Free) }}</span> ·
+        备份卷可用
+        <span class="capacity">{{ gib(data!.Maintenance.BackupFree) }}</span>
+      </p>
+      <p>
+        最近尝试 {{ stamp(data!.Maintenance.Attempt) }}<br />最近有效
+        {{ stamp(data!.Maintenance.Valid) }}<br />上次演练
+        {{ stamp(data!.Maintenance.Drill) }}
+      </p>
+      <p v-if="data!.Maintenance.Error" role="alert">
+        {{ data!.Maintenance.Error }}
+      </p>
+      <div v-if="job?.ID" class="nested job-result" aria-live="polite">
+        <div class="bar">
+          <strong>{{ names[job.Action] }}</strong><span
+            class="badge"
+            :class="{ on: job.State === 'done' }"
+            >{{ interrupted ? "待核实" : job.Phase }}</span
+          >
+        </div>
+        <p>
+          <small
+            >任务 {{ short(job.ID.slice(5)) }} · {{ stamp(job.Started) }}</small
+          >
+        </p>
+        <template v-if="interrupted">
+          <p role="alert">进度连接中断，请先核对原操作。不要重复备份或恢复。</p>
+          <button @click="check(job.ID)">核对原任务</button>
+          <button @click="reconnect">刷新维护记录</button>
+        </template>
+        <template v-else-if="job.State === 'running'">
+          <progress
+            v-if="job.Total"
+            :value="job.Completed"
+            :max="job.Total"
+            aria-label="已处理对象"
+          ></progress>
+          <p v-if="job.Total">
+            已复制 {{ job.Completed }} / {{ job.Total }} 个对象
+          </p>
+          <p>可离开此页。返回维护时会继续核对，关闭页面不会取消任务。</p>
+        </template>
+        <template v-else>
+          <p :role="job.State === 'done' ? 'status' : 'alert'">
+            {{ job.Message }}
+          </p>
+          <p v-if="job.Before">恢复前安全点 · {{ short(job.Before) }}</p>
+          <p v-if="job.State === 'done' && job.Action === 'drill' && !plan">
+            实际恢复前请重新演练，核对最新差异。
+          </p>
+        </template>
       </div>
       <p>
-        <small
-          >任务 {{ short(job.ID.slice(5)) }} · {{ stamp(job.Started) }}</small
-        >
+        全备覆盖已送达的当前版、附件、站点设置和授权记录。请在独立位置保管备份密钥。周期和份数在平台设置中调整。
       </p>
-      <template v-if="interrupted">
-        <p role="alert">进度连接中断，请先核对原操作。不要重复备份或恢复。</p>
-        <button @click="check(job.ID)">核对原任务</button>
-        <button @click="reconnect">刷新维护记录</button>
-      </template>
-      <template v-else-if="job.State === 'running'">
-        <progress
-          v-if="job.Total"
-          :value="job.Completed"
-          :max="job.Total"
-          aria-label="已处理对象"
-        ></progress>
-        <p v-if="job.Total">
-          已复制 {{ job.Completed }} / {{ job.Total }} 个对象
-        </p>
-        <p>可离开此页。返回维护时会继续核对，关闭页面不会取消任务。</p>
-      </template>
-      <template v-else>
-        <p :role="job.State === 'done' ? 'status' : 'alert'">
-          {{ job.Message }}
-        </p>
-        <p v-if="job.Before">恢复前安全点 · {{ short(job.Before) }}</p>
-        <p v-if="job.State === 'done' && job.Action === 'drill' && !plan">
-          实际恢复前请重新演练，核对最新差异。
-        </p>
-      </template>
-    </div>
-    <p>
-      全备覆盖已送达的当前版、附件、站点设置和授权记录。请在独立位置保管备份密钥。周期和份数在平台设置中调整。
-    </p>
-    <button
-      class="primary"
-      :disabled="active"
-      @click="
-        start(
-          { Action: 'backup' },
-          '生成加密全备并逐项回读？验证后按保留份数轮转。',
-        )
-      "
-    >
-      立即备份
-    </button>
-  </section>
-  <section class="panel">
-    <h2>恢复点</h2>
-    <p v-if="data!.Maintenance.Checking" role="status">
-      正在逐个核验本地恢复点。核验结束后请刷新状态，期间仍可管理站点和分享。
-    </p>
-    <p v-else-if="!data!.Maintenance.Points?.length" class="empty">
-      还没有通过校验的恢复点。请先检查容量并备份。
-    </p>
-    <label
-      >演练范围<select
-        v-model="selected"
-        :disabled="active"
-        @change="plan = undefined"
-      >
-        <option value="">全平台</option>
-        <option v-for="d in sites" :key="d.ID" :value="d.ID">
-          {{ d.Name }} · {{ short(d.ID) }}
-        </option>
-      </select></label
-    >
-    <div class="item bar" v-for="p in data!.Maintenance.Points" :key="p.Name">
-      <div>
-        <strong>{{ stamp(p.At) }} · {{ short(p.Name) }}</strong>
-        <p>{{ p.Objects }} 个对象 · {{ p.Bytes }} B · 提交 {{ p.Seq }}</p>
-      </div>
-      <button :disabled="active" @click="drill(p.Name)">只读演练</button>
-    </div>
-    <div class="nested" v-if="plan">
-      <h3 tabindex="-1" ref="review">演练差异 · {{ short(plan.Backup) }}</h3>
-      <p v-if="!plan.Rows.length">
-        未返回成员差异。请核对演练范围与当前恢复点，恢复会暂停同步。
-      </p>
-      <p v-for="(row, i) in plan.Rows" :key="i">{{ row }}</p>
       <button
-        v-if="plan.Rows.length"
-        class="danger"
+        class="primary"
         :disabled="active"
-        @click="restore"
+        @click="
+          start(
+            { Action: 'backup' },
+            '生成加密全备并逐项回读？验证后按保留份数轮转。',
+          )
+        "
       >
-        复核并实际恢复
+        立即备份
       </button>
-    </div>
-  </section>
+    </section>
+    <section class="panel">
+      <h2>恢复点</h2>
+      <p v-if="data!.Maintenance.Checking" role="status">
+        正在逐个核验本地恢复点。核验结束后请刷新状态，期间仍可管理站点和分享。
+      </p>
+      <p v-else-if="!data!.Maintenance.Points?.length" class="empty">
+        还没有通过校验的恢复点。请先检查容量并备份。
+      </p>
+      <label
+        >演练范围<select
+          v-model="selected"
+          :disabled="active"
+          @change="plan = undefined"
+        >
+          <option value="">全平台</option>
+          <option v-for="d in sites" :key="d.ID" :value="d.ID">
+            {{ d.Name }} · {{ short(d.ID) }}
+          </option>
+        </select></label
+      >
+      <div class="item bar" v-for="p in data!.Maintenance.Points" :key="p.Name">
+        <div>
+          <strong>{{ stamp(p.At) }} · {{ short(p.Name) }}</strong>
+          <p>{{ p.Objects }} 个对象 · {{ p.Bytes }} B · 提交 {{ p.Seq }}</p>
+        </div>
+        <button :disabled="active" @click="drill(p.Name)">只读演练</button>
+      </div>
+      <div class="nested" v-if="plan">
+        <h3 tabindex="-1" ref="review">演练差异 · {{ short(plan.Backup) }}</h3>
+        <p v-if="!plan.Rows.length">
+          未返回成员差异。请核对演练范围与当前恢复点，恢复会暂停同步。
+        </p>
+        <p v-for="(row, i) in plan.Rows" :key="i">{{ row }}</p>
+        <button
+          v-if="plan.Rows.length"
+          class="danger"
+          :disabled="active"
+          @click="restore"
+        >
+          复核并实际恢复
+        </button>
+      </div>
+    </section>
+  </template>
 </template>
 <style scoped>
 .capacity {

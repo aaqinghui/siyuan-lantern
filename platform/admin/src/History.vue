@@ -82,7 +82,7 @@ const diagnostic = computed(() => {
     }
     return labels.get(k)!;
   };
-  return events.value.map((e) => ({
+  const rows = events.value.map((e) => ({
     At: stamp(e.At),
     Actor:
       e.Actor === "author"
@@ -96,6 +96,9 @@ const diagnostic = computed(() => {
     Result: Object.hasOwn(states, e.Result) ? states[e.Result] : "已记录",
     Version: Number.isSafeInteger(e.Version) ? e.Version : 0,
   }));
+  return data.value?.Maintenance?.Mode === "disabled"
+    ? { BackupMode: "disabled", Warning: "磁盘损坏无法恢复数据", Events: rows }
+    : rows;
 });
 function downloadReport() {
   const link = document.createElement("a");

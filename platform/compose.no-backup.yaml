@@ -1,0 +1,25 @@
+name: lantern-no-backup
+services:
+  lantern:
+    build: .
+    image: lantern:local
+    ports:
+      - "127.0.0.1:${PORT:-8844}:8844"
+    environment:
+      LANTERN_BACKUP_MODE: disabled
+      BACKUP_DIR: ""
+      PUBLIC_URL: "${PUBLIC_URL:-http://127.0.0.1:8844/}"
+      TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    stop_grace_period: 5m
+    volumes:
+      - data_no_backup:/data
+      - guard_no_backup:/guard
+volumes:
+  data_no_backup:
+  guard_no_backup:

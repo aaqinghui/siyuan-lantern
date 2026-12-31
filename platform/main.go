@@ -31,8 +31,25 @@ func main() {
 	backupKey := flag.String("key-file", "", "独立保存的旧备份密钥文件")
 	checkpoint := flag.Bool("checkpoint", false, "停服后另建并回读加密恢复点，不清理旧备份")
 	inspect := flag.Bool("inspect", false, "停服后只读检查提交证据，不复开访问")
+	live := flag.Bool("verify-live", false, "仅在原卷只读挂载上核对运行中的无备份安装")
+	stopped := flag.Bool("verify-stopped", false, "仅在原卷只读挂载上核对已停机的无备份安装")
 	flag.Parse()
-	cfg := Config{Data: env("DATA_DIR", "var/data"), Guard: env("GUARD_DIR", "var/guard"), Backups: env("BACKUP_DIR", "var/backups"), Base: env("PUBLIC_URL", "http://127.0.0.1:8844/"), Listen: env("LISTEN", "127.0.0.1:8844"), TLSCert: os.Getenv("TLS_CERT"), TLSKey: os.Getenv("TLS_KEY"), Proxy: os.Getenv("TRUSTED_PROXY")}
+	cfg := Config{Data: env("DATA_DIR", "var/data"), Guard: env("GUARD_DIR", "var/guard"), Base: env("PUBLIC_URL", "http://127.0.0.1:8844/"), Listen: env("LISTEN", "127.0.0.1:8844"), TLSCert: os.Getenv("TLS_CERT"), TLSKey: os.Getenv("TLS_KEY"), Proxy: os.Getenv("TRUSTED_PROXY")}
+	if err := configureStorage(&cfg); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.NoBackup && (*checkpoint || *bundle != "" || *backupKey != "") {
+		log.Fatal("无备份实例不允许创建或导入恢复点")
+	}
+	if *live || *stopped {
+		if *live && *stopped || *inspect || *init || *refresh || *recover || *bundle != "" || *backupKey != "" || *checkpoint || !cfg.NoBackup {
+			log.Fatal("只读核验参数冲突")
+		}
+		if err := printVolumeProof(cfg, *live); err != nil {
+			log.Fatal("无备份实例核验失败，禁止切换")
+		}
+		return
+	}
 	profile := os.Getenv("LANTERN_PROFILE")
 	if profile != "" && profile != "small" {
 		log.Fatal("未知运行配置")
@@ -126,15 +143,19 @@ func main() {
 	}
 	srv := &http.Server{Addr: cfg.Listen, Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(silentLog{}, "", 0)}
 	done := make(chan bool)
-	e.maintenance.job.Lock()
-	e.maintenance.Checking = true
+	if !cfg.NoBackup {
+		e.maintenance.job.Lock()
+		e.maintenance.Checking = true
+	}
 	go func() {
 		defer close(done)
-		e.checkPoints()
-		e.maintenance.Lock()
-		e.maintenance.Checking = false
-		e.maintenance.Unlock()
-		e.maintenance.job.Unlock()
+		if !cfg.NoBackup {
+			e.checkPoints()
+			e.maintenance.Lock()
+			e.maintenance.Checking = false
+			e.maintenance.Unlock()
+			e.maintenance.job.Unlock()
+		}
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {

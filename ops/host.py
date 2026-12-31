@@ -100,7 +100,9 @@ def check_memory(pid):
     mem = Path("/proc/meminfo").read_text()
     available = int(re.search(r"(?m)^MemAvailable:\s+([0-9]+)\s+kB$", mem)[1]) * 1024
     try:
-        rollup = Path("/proc", str(pid), "smaps_rollup").read_text()
+        rollup = (
+            None if pid is None else Path("/proc", str(pid), "smaps_rollup").read_text()
+        )
     except OSError:
         rollup = None
     _, admitted = memory_headroom(available, rollup)
@@ -137,7 +139,12 @@ def archive_point(point, target):
 
 
 class Host:
+    no_backup = False
+
     def __init__(self, cfg):
+        mode = cfg.get("backup_mode", "enabled")
+        require(mode in ("enabled", "disabled"), "unknown local backup policy")
+        self.no_backup = mode == "disabled"
         self.registry = registry_repository(cfg.get("registry_host"))
         self.base = cfg["public_url"]
         u = urlsplit(self.base)
@@ -177,7 +184,10 @@ class Host:
                 "--env-file",
                 "/dev/null",
                 "-f",
-                str(HERE / "compose.yaml"),
+                str(
+                    HERE
+                    / ("compose.no-backup.yaml" if self.no_backup else "compose.yaml")
+                ),
                 "-p",
                 "lantern",
                 *args,
@@ -209,15 +219,41 @@ class Host:
             row["Image"] == self.image(digest) and row["State"]["Running"],
             "running image drift",
         )
+        binds = [m for m in row["Mounts"] if m["Type"] == "bind"]
+        expected = {"/data": str(DATA), "/guard": str(GUARD)}
+        if self.no_backup:
+            expected["/run/lantern-gate"] = str(GATE.parent)
+        else:
+            expected["/backups"] = str(BACKUPS)
         require(
-            {
-                m["Destination"]: m["Source"]
-                for m in row["Mounts"]
-                if m["Type"] == "bind"
-            }
-            == {"/data": str(DATA), "/guard": str(GUARD), "/backups": str(BACKUPS)},
+            len(binds) == len(expected)
+            and {m["Destination"]: m["Source"] for m in binds} == expected,
             "volume identity changed",
         )
+        values = row["Config"].get("Env", [])
+        modes = [v for v in values if v.startswith("LANTERN_BACKUP_MODE=")]
+        if self.no_backup:
+            require(
+                modes == ["LANTERN_BACKUP_MODE=disabled"]
+                and [v for v in values if v.startswith("BACKUP_DIR=")]
+                == ["BACKUP_DIR="]
+                and [v for v in values if v.startswith("LANTERN_GATE_DIR=")]
+                == ["LANTERN_GATE_DIR=/run/lantern-gate"]
+                and all(
+                    m["RW"] == (m["Destination"] != "/run/lantern-gate") for m in binds
+                )
+                and all(
+                    m["Type"] == "bind"
+                    or (m["Type"] == "tmpfs" and m["Destination"] == "/tmp")
+                    for m in row["Mounts"]
+                ),
+                "unbacked runtime policy or mount mismatch",
+            )
+        else:
+            require(
+                modes in ([], ["LANTERN_BACKUP_MODE=enabled"]),
+                "backed runtime mismatch",
+            )
         return row["State"]["Pid"]
 
     def rollback_capable(self, digest):
@@ -244,14 +280,64 @@ class Host:
             result.returncode == 0
             and all(
                 re.search(rb"(?m)^\s*-" + flag + rb"\s", result.stdout)
-                for flag in (b"inspect", b"checkpoint")
+                for flag in (
+                    (b"verify-live", b"verify-stopped")
+                    if self.no_backup
+                    else (b"inspect", b"checkpoint")
+                )
             ),
             "rollback image does not implement the maintenance protocol",
         )
 
-    def preflight(self, current, target):
-        pid = self.assert_running(current)
-        for path in (DATA, GUARD, BACKUPS):
+    def original(self, image, *, live):
+        require(
+            self.no_backup and re.fullmatch("sha256:" + SHA, image),
+            "explicit unbacked image check required",
+        )
+        # Neither the Docker socket, credentials nor backup directories enter
+        # the verifier. Kernel-enforced read-only bind mounts include submounts.
+        return parse_json(
+            local(
+                DOCKER
+                + [
+                    "run",
+                    "--rm",
+                    "--pull=never",
+                    "--network=none",
+                    "--read-only",
+                    "--user=10001:10001",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    "--pids-limit=48",
+                    "--memory=160m",
+                    "--memory-swap=160m",
+                    "--cpus=1",
+                    "--env",
+                    "GOMEMLIMIT=96MiB",
+                    "--env",
+                    "LANTERN_BACKUP_MODE=disabled",
+                    "--env",
+                    "BACKUP_DIR=",
+                    "--env",
+                    "DATA_DIR=/data",
+                    "--env",
+                    "GUARD_DIR=/guard",
+                    "--env",
+                    "PUBLIC_URL=" + self.base,
+                    "--mount",
+                    f"type=bind,src={DATA},dst=/data,readonly,bind-propagation=rprivate,bind-recursive=readonly",
+                    "--mount",
+                    f"type=bind,src={GUARD},dst=/guard,readonly,bind-propagation=rprivate,bind-recursive=readonly",
+                    self.registry + "@" + image,
+                    "-verify-live" if live else "-verify-stopped",
+                ],
+                timeout=120,
+            )
+        )
+
+    def volume_paths(self):
+        paths = (DATA, GUARD) if self.no_backup else (DATA, GUARD, BACKUPS)
+        for path in paths:
             st = path.stat()
             require(
                 path.resolve() == path
@@ -261,19 +347,57 @@ class Host:
                 and not st.st_mode & 0o077,
                 "unsafe or missing volume",
             )
+        if self.no_backup:
+            require(
+                GATE.parent.is_dir()
+                and GATE.parent.resolve() == GATE.parent
+                and GATE.parent.stat().st_uid == 0
+                and not GATE.parent.stat().st_mode & 0o022
+                and GATE.parent.stat().st_mode & 0o001,
+                "unsafe maintenance mount",
+            )
+            require(not os.path.samefile(DATA, GUARD), "overlapping volumes")
+        return paths
+
+    def prepare_first(self, target):
+        require(
+            self.no_backup and re.fullmatch("sha256:" + SHA, target), "wrong policy"
+        )
+        for path in self.volume_paths():
+            require(not any(path.iterdir()), "first install requires empty volumes")
+        check_memory(None)
+        require(
+            shutil.disk_usage("/var/lib").free >= 2048 * MIB, "insufficient image space"
+        )
+        local(
+            DOCKER + ["pull", "--platform", "linux/amd64", self.registry + "@" + target]
+        )
+        self.rollback_capable(target)
+        check_memory(None)
+        for path in self.volume_paths():
+            require(
+                not any(path.iterdir()) and shutil.disk_usage(path).free >= 2048 * MIB,
+                "unsafe initial volume",
+            )
+
+    def preflight(self, current, target):
+        pid = self.assert_running(current)
+        paths = self.volume_paths()
         require(
             (DATA / "platform.db").is_file() and (GUARD / "journal.db").is_file(),
             "missing installation",
         )
-        require(
-            ARCHIVE.is_mount()
-            and ARCHIVE.resolve() == ARCHIVE
-            and ARCHIVE.stat().st_dev != BACKUPS.stat().st_dev,
-            "independent backup mount required",
-        )
+        if not self.no_backup:
+            require(
+                ARCHIVE.is_mount()
+                and ARCHIVE.resolve() == ARCHIVE
+                and ARCHIVE.stat().st_dev != BACKUPS.stat().st_dev,
+                "independent backup mount required",
+            )
+            paths += (ARCHIVE,)
         check_memory(pid)
         used = int(local(["/usr/bin/du", "-sb", str(DATA)]).split()[0])
-        for path in (DATA, GUARD, BACKUPS, ARCHIVE, Path("/var/lib/lantern-update")):
+        for path in (*paths, Path("/var/lib/lantern-update")):
             require(
                 shutil.disk_usage(path).free >= 3 * used + 2048 * MIB,
                 "storage safety reserve",
@@ -304,6 +428,9 @@ class Host:
             with GATE.open("xb") as f:
                 f.write(b"maintenance")
                 f.flush()
+                # A non-root Caddy file matcher must be able to open this
+                # fixed, non-secret marker despite the controller's 0077 umask.
+                os.fchmod(f.fileno(), 0o644)
                 os.fsync(f.fileno())
             fsync_dir(GATE.parent)
         require(
@@ -360,6 +487,7 @@ class Host:
         )
 
     def checkpoint(self, digest):
+        require(not self.no_backup, "backup operations forbidden by host policy")
         before = set(BACKUPS.glob("*.lamp"))
         require(
             self.compose(
@@ -382,6 +510,7 @@ class Host:
         return archive_point(created.pop(), ARCHIVE)
 
     def evidence(self, ref):
+        require(not self.no_backup, "backup operations forbidden by host policy")
         require(
             re.fullmatch(SHA, ref)
             and ARCHIVE.is_mount()
@@ -399,6 +528,7 @@ class Host:
         return archive
 
     def rehearse(self, current, target, ref):
+        require(not self.no_backup, "backup operations forbidden by host policy")
         # Never import over the live volumes. The service, not the controller, opens
         # the read-only key. The encrypted remote copy must decrypt into a fresh tree.
         archive = self.evidence(ref)
@@ -486,6 +616,13 @@ class Host:
                 "cache or health problem",
             )
             if path == "readyz":
+                mode = res.headers.get("X-Lantern-Backup-Mode")
+                require(
+                    (mode == "disabled")
+                    if self.no_backup
+                    else (mode in (None, "enabled")),
+                    "running storage policy mismatch",
+                )
                 require(
                     res.headers.get("X-Lantern-Contract") == CONTRACT,
                     "incompatible protocol",

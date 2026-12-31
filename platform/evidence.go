@@ -42,6 +42,12 @@ func (e *Engine) checkJournal(s *State) error {
 // Offline diagnosis deliberately never clears a dirty marker. Even equal
 // counters cannot exclude an in-memory withdrawal immediately before a crash.
 func inspectEvidence(cfg Config) error {
+	if cfg.NoBackup {
+		return printVolumeProof(cfg, false)
+	}
+	if cfg.validateStorage(false) != nil {
+		return storageMismatch
+	}
 	open := func(path string) (*sql.DB, error) {
 		return sql.Open("sqlite3", "file:"+filepath.ToSlash(path)+"?mode=ro&_query_only=on")
 	}

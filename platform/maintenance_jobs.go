@@ -80,6 +80,9 @@ func (e *Engine) progress(phase string, done, total int) {
 }
 
 func (e *Engine) maintenanceStatus(p Principal, op string) (M, error) {
+	if e.NoBackup {
+		return nil, denied
+	}
 	if p.ID != "author" || !maintenanceID(op) {
 		return nil, denied
 	}
@@ -103,6 +106,9 @@ func (e *Engine) maintenanceStatus(p Principal, op string) (M, error) {
 }
 
 func (e *Engine) submitMaintenance(p Principal, r Request) (M, error) {
+	if e.NoBackup {
+		return nil, denied
+	}
 	if p.ID != "author" || !maintenanceID(r.ID) || r.Action != "backup" && r.Action != "drill" && r.Action != "restore" {
 		return nil, invalid
 	}
