@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from measure_evidence import covered_clock
+
 
 def check_runs(samples):
     if (
@@ -86,11 +89,10 @@ def check_runs(samples):
         ):
             raise ValueError("missing empty start, clean shutdown or memory evidence")
         counts = {k: int(n) for k, n in (line.split() for line in d["events"])}
-        if (
-            any(counts.get(k) != 0 for k in ("oom", "oom_kill", "max"))
-            or d["clock"]["backward_samples"]
-        ):
-            raise ValueError("resource pressure or clock regression")
+        if any(
+            counts.get(k) != 0 for k in ("oom", "oom_kill", "max")
+        ) or not covered_clock(d):
+            raise ValueError("resource pressure or incomplete or unstable clock")
     if len(grants) != 6 or len(starts) != 3:
         raise ValueError("operations or volumes were reused")
     return "Three independent cold starts, six confirmed grant requests and three expected pre-claim 503 responses"

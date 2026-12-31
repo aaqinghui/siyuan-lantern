@@ -16,12 +16,15 @@ import (
 )
 
 type Config struct {
+	NoBackup                                                   bool
+	Gate                                                       string
 	Small                                                      bool
 	Data, Guard, Backups, Base, Listen, TLSCert, TLSKey, Proxy string
 }
 type Barrier struct {
 	Kind, Target, Source, Actor, Operation string
 	At                                     int64
+	admitted                               bool // set only by stop, never by a pending publish
 }
 type View struct {
 	S                   *State
@@ -111,7 +114,7 @@ func (e *Engine) allow(v View, until int64) bool {
 	e.gate.Lock()
 	defer e.gate.Unlock()
 	t := e.nowLocked()
-	if e.failed || e.closed || until != 0 && t >= until {
+	if e.failed || e.closed || e.maintenanceClosed() || until != 0 && t >= until {
 		return false
 	}
 	if v.Ticket == e.ticket {
@@ -159,13 +162,16 @@ func (e *Engine) stop(b Barrier, check func(*State, int64) error) (string, error
 	e.gate.Lock()
 	defer e.gate.Unlock()
 	t := e.nowLocked()
-	if e.closed || e.failed {
+	// Admission and readiness share this lock. Once the gate is visible,
+	// reject before installing a barrier. Already admitted restrictions drain.
+	if e.closed || e.failed || e.maintenanceClosed() {
 		return "", locked
 	}
 	if err := check(e.logical, t); err != nil {
 		return "", err
 	}
 	b.At = t
+	b.admitted = true
 	k := id()
 	e.stops[k] = b
 	e.ticket++
@@ -180,6 +186,7 @@ func (e *Engine) fail() error { e.gate.Lock(); e.failed = true; e.gate.Unlock();
 
 type Change struct {
 	Actor, Op, Action, Target, Stop string
+	finishWithdrawal                bool
 	Apply                           func(*State, int64) error
 	Final                           func(*State, int64, map[string]Barrier) error
 }
@@ -196,6 +203,19 @@ func (e *Engine) write(c Change) error {
 	if err != nil {
 		return err
 	}
+	if c.Stop != "" {
+		// Only the original in-memory admission may finish across the gate.
+		// The normal permission, version and final checks still run below.
+		b, ok := v.Stops[c.Stop]
+		if !ok || !b.admitted || b.Operation != "" && b.Operation != c.Op {
+			return locked
+		}
+	} else if e.maintenanceClosed() {
+		o := v.S.Ops[key(c.Actor, c.Op)]
+		if !c.finishWithdrawal || c.Action != "verify" || o == nil || o.Action != "withdraw" || o.State != "checking" {
+			return locked
+		}
+	}
 	s := copyState(v.S)
 	if err = c.Apply(s, t); err != nil {
 		if c.Stop != "" {
@@ -203,7 +223,7 @@ func (e *Engine) write(c Change) error {
 		}
 		return err
 	}
-	if err = s.valid(); err != nil {
+	if err = s.valid(); err != nil || s.NoBackup != e.NoBackup {
 		return e.fail()
 	}
 	d := decision{Seq: s.Seq + 1, At: t, Commit: id(), Previous: s.Commit, Installation: s.Install, Operation: sum([]byte(key(c.Actor, c.Op))), Target: c.Target, Action: c.Action, Outcome: "accepted", Accepted: v.Stops[c.Stop].At}
@@ -316,6 +336,14 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 func start(cfg Config, init bool) (eng *Engine, err error) {
+	if err = cfg.validateStorage(init); err != nil {
+		return nil, err
+	}
+	if cfg.NoBackup && !init {
+		if _, err = verifyVolumes(cfg, false); err != nil {
+			return nil, storageMismatch
+		}
+	}
 	e := &Engine{searches: make(chan struct{}, 12), permitKey: randBytes(32), Config: cfg, clock: nowMS, stops: map[string]Barrier{}, auth: newSessions()}
 	defer func() {
 		if err != nil {
@@ -331,7 +359,11 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		e.projection.limit = 24 << 20
 	}
 	directories := map[string]bool{}
-	for _, p := range []string{cfg.Data, cfg.Guard, cfg.Backups} {
+	dirs := []string{cfg.Data, cfg.Guard}
+	if !cfg.NoBackup {
+		dirs = append(dirs, cfg.Backups)
+	}
+	for _, p := range dirs {
 		if p == "" {
 			return nil, invalid
 		}
@@ -351,6 +383,14 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		e.locks = append(e.locks, f)
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 			return nil, errors.New("已有实例占用持久卷")
+		}
+	}
+	if cfg.NoBackup && init {
+		for _, p := range dirs {
+			files, x := os.ReadDir(p)
+			if x != nil || len(files) != 1 || files[0].Name() != ".lock" || !files[0].Type().IsRegular() {
+				return nil, storageMismatch
+			}
 		}
 	}
 	if err = os.MkdirAll(filepath.Join(cfg.Data, "objects"), 0700); err != nil {
@@ -376,18 +416,32 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 		}
 		claim := id()
 		s := initial(base, claim, nowMS())
+		if cfg.NoBackup {
+			s.NoBackup = true
+			s.Settings.AutoBackup = false
+			s.Settings.Keep = 0
+		}
 		raw := encode(s)
-		if _, err = e.db.Exec("CREATE TABLE current(seq INTEGER PRIMARY KEY,stamp TEXT UNIQUE,data BLOB NOT NULL); CREATE TABLE pending(id INTEGER PRIMARY KEY,proposal BLOB NOT NULL); INSERT INTO current VALUES(0,?,?)", s.Commit, raw); err != nil {
+		if _, err = e.db.Exec(dataSchema+"; INSERT INTO current VALUES(0,?,?)", s.Commit, raw); err != nil {
 			return nil, err
 		}
 		d := decision{Installation: s.Install, Commit: s.Commit, At: s.Time, Outcome: "init", Hash: sum(raw)}
-		if _, err = e.guard.Exec("CREATE TABLE snapshots(id TEXT PRIMARY KEY,seq INTEGER,stamp TEXT,manifest TEXT); CREATE TABLE marker(seq INTEGER,stamp TEXT,floor INTEGER,clean INTEGER,stage TEXT,pending BLOB); CREATE TABLE decisions(seq INTEGER PRIMARY KEY,stamp TEXT UNIQUE,data BLOB); INSERT INTO marker VALUES(0,?,?,1,'ready',NULL); INSERT INTO decisions VALUES(0,?,?)", s.Commit, s.Time, s.Commit, encode(d)); err != nil {
+		schema := guardSchema
+		if !cfg.NoBackup {
+			schema = "CREATE TABLE snapshots(id TEXT PRIMARY KEY,seq INTEGER,stamp TEXT,manifest TEXT); " + schema
+		}
+		if _, err = e.guard.Exec(schema+"; INSERT INTO marker VALUES(0,?,?,1,'ready',NULL); INSERT INTO decisions VALUES(0,?,?)", s.Commit, s.Time, s.Commit, encode(d)); err != nil {
 			return nil, err
 		}
 		if err = privateFile(cfg.Guard, "claim", []byte(claim)); err != nil {
 			return nil, err
 		}
-		if err = privateFile(cfg.Guard, "backup.key", randBytes(32)); err != nil {
+		if cfg.NoBackup {
+			err = privateFile(cfg.Guard, modeMarker, markerFor(s.Install))
+		} else {
+			err = privateFile(cfg.Guard, "backup.key", randBytes(32))
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -401,19 +455,24 @@ func start(cfg Config, init bool) (eng *Engine, err error) {
 	if json.Unmarshal(raw, &s) != nil || s.valid() != nil || s.Seq != seq || s.Commit != stamp {
 		return nil, locked
 	}
+	if err = cfg.matchInstallation(&s); err != nil {
+		return nil, err
+	}
 	if base, x := canonical(cfg.Base); x != nil || s.Settings.Base != base {
 		return nil, errors.New("外部管理地址和安装记录不一致")
 	}
 	if err = e.checkJournal(&s); err != nil {
 		return nil, err
 	}
-	if err = e.openJobs(); err != nil {
-		return nil, err
+	if !cfg.NoBackup {
+		if err = e.openJobs(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = e.guard.Exec("UPDATE marker SET clean=0"); err != nil {
 		return nil, err
 	}
-	if available(cfg.Data) > 1024<<20 {
+	if !cfg.NoBackup && available(cfg.Data) > 1024<<20 {
 		e.projection.open(cfg.Data)
 	}
 	e.head = &s
@@ -432,20 +491,74 @@ func (e *Engine) release() {
 		f.Close()
 	}
 }
+
+// Withdrawal has a durable second step. Between the removal and verification
+// commits the page is already hidden, but the installation is not drained.
+func pendingWithdrawal(s *State) bool {
+	for _, o := range s.Ops {
+		if o != nil && o.Action == "withdraw" && o.State == "checking" {
+			return true
+		}
+	}
+	return false
+}
+
+// Called only with writer held. Do not hold gate across disk reads: an
+// authorized restriction must never queue behind a database operation.
+func (e *Engine) settledOnDisk(s *State) bool {
+	var marker, current int
+	return e.guard.QueryRow("SELECT count(*) FROM marker WHERE seq=? AND stamp=? AND clean=0 AND pending IS NULL AND stage='ready'", s.Seq, s.Commit).Scan(&marker) == nil && marker == 1 &&
+		e.db.QueryRow("SELECT count(*) FROM current WHERE seq=? AND stamp=? AND NOT EXISTS(SELECT 1 FROM pending)", s.Seq, s.Commit).Scan(&current) == nil && current == 1
+}
+
+func (e *Engine) readyForSwitch(view View) bool {
+	if !e.writer.TryLock() {
+		return false
+	}
+	defer e.writer.Unlock()
+	if pendingWithdrawal(view.S) || !e.settledOnDisk(view.S) {
+		return false
+	}
+	e.gate.Lock()
+	defer e.gate.Unlock()
+	return !e.closed && !e.failed && e.head == view.S && e.logical == e.head && len(e.stops) == 0
+}
+
 func (e *Engine) close() error {
 	e.maintenance.job.Lock()
 	defer e.maintenance.job.Unlock()
-	e.writer.Lock()
+	// HTTP shutdown drains requests first. A premature switch must not
+	// close a queued restriction out of its writer or clear the dirty flag.
+	if e.NoBackup {
+		if !e.writer.TryLock() {
+			return locked
+		}
+	} else {
+		e.writer.Lock()
+	}
 	defer e.writer.Unlock()
+	settled := e.settledOnDisk(e.head)
 	e.gate.Lock()
 	defer e.gate.Unlock()
-	defer e.release()
-	e.closed = true
-	if e.failed || len(e.stops) > 0 || e.logical != e.head || !e.proven(e.head.Seq, e.head.Commit, digest(e.head)) {
+	if e.NoBackup && !e.failed && (len(e.stops) != 0 || e.logical != e.head || pendingWithdrawal(e.head)) {
 		return locked
 	}
-	_, err := e.guard.Exec("UPDATE marker SET clean=1,floor=? WHERE stage='ready' AND pending IS NULL", e.lower)
-	return err
+	defer e.release()
+	e.closed = true
+	if e.NoBackup {
+		e.nowLocked()
+	}
+	if !settled || e.failed || len(e.stops) > 0 || e.logical != e.head || !e.proven(e.head.Seq, e.head.Commit, digest(e.head)) {
+		return locked
+	}
+	result, err := e.guard.Exec("UPDATE marker SET clean=1,floor=? WHERE stage='ready' AND pending IS NULL AND clean=0 AND seq=? AND stamp=?", e.lower, e.head.Seq, e.head.Commit)
+	if err != nil {
+		return err
+	}
+	if count, x := result.RowsAffected(); x != nil || count != 1 {
+		return locked
+	}
+	return nil
 }
 func privateFile(dir, name string, data []byte) error {
 	f, err := os.CreateTemp(dir, ".stage-")

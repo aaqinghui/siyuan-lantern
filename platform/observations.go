@@ -129,7 +129,7 @@ func (e *Engine) observe(p Principal, r Request) (any, error) {
 	}
 	stop := ""
 	if r.Mode != "clear" && r.Mode != "created" {
-		stop, x = e.stop(Barrier{Kind: "fact", Source: r.Source, Actor: p.ID}, func(s *State, t int64) error { _, x := s.authorizeFact(p, r, t); return x })
+		stop, x = e.stop(Barrier{Kind: "fact", Source: r.Source, Actor: p.ID, Operation: r.ID}, func(s *State, t int64) error { _, x := s.authorizeFact(p, r, t); return x })
 		if x != nil {
 			return nil, x
 		}

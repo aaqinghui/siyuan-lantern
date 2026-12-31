@@ -332,6 +332,9 @@ func (e *Engine) api(w http.ResponseWriter, r *http.Request, v View, t int64, pa
 	if !admin && !compatible(r) && (a.Authorize || !slices.Contains([]string{"snapshot", "query", "cancel"}, a.Action)) {
 		return nil, incompatible
 	}
+	if e.NoBackup && slices.Contains([]string{"backup", "restore", "drill", "maintenanceStatus"}, a.Action) {
+		return nil, denied
+	}
 	if admin && strings.HasPrefix(a.ID, "mjob-") && a.Action != "maintenanceStatus" && !(a.Mode == "background" && (a.Action == "backup" || a.Action == "drill" || a.Action == "restore")) {
 		return nil, invalid
 	}
@@ -473,6 +476,10 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	base := v.S.Settings.Base
 	root, x := canonical(scheme + "://" + r.Host + "/")
 	path := r.URL.Path
+	if e.maintenanceClosed() && (root != base || (r.Method != "GET" && r.Method != "HEAD") || !slices.Contains([]string{"/readyz", "/healthz", "/admin/", "/admin/NOTICE-ui.txt", "/static/reader.css"}, path)) {
+		neutral(w, 503)
+		return
+	}
 	if x != nil || strings.ContainsAny(path, "%\\") || strings.Contains(path, "//") || strings.Contains(path, "/..") || strings.Contains(path, "/.") || r.URL.RawPath != "" || len(r.URL.RawQuery) > 4096 {
 		neutral(w, 404)
 		return
@@ -502,11 +509,19 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.maintenance.Lock()
 		ok := !e.maintenance.Checking && e.maintenance.Error == "" && v.S.Auth.Login != ""
 		e.maintenance.Unlock()
-		if !ok {
+		if !ok || !e.readyForSwitch(v) {
 			neutral(w, 503)
 			return
 		}
+		if e.NoBackup {
+			admission := "open"
+			if e.maintenanceClosed() {
+				admission = "closed"
+			}
+			w.Header().Set("X-Lantern-Admission", admission)
+		}
 		w.Header().Set("X-Lantern-Contract", publicationContract)
+		w.Header().Set("X-Lantern-Backup-Mode", e.mode())
 		io.WriteString(w, "ready")
 		return
 	}

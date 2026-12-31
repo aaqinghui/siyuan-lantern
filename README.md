@@ -6,6 +6,8 @@
 
 **下载与部署**　正式版本的插件包将在 [GitHub Releases](https://github.com/aaqinghui/siyuan-lantern/releases) 公开下载，并将同一份 `package.zip` 同步到私人思源插件商店。服务镜像保留在私有渠道。[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已在 GitHub 公开。尚未创建正式版本、部署服务或上架插件。插件版本、服务镜像与商店记录分别核对，不要把源码快照当成安装包。
 
+**存储策略**　默认保留备份和原有三卷安装。全新安装可按[无备份部署说明](ops/ORIGINAL.md)显式选择只用业务卷和独立保护卷。无备份时磁盘损坏无法恢复数据，只接受经双程序只读核实的同格式更新。
+
 ## 从哪里开始
 
 - [本机运行和使用](platform/README.md)介绍临时环境、认领、设备配对、预览、撤回与恢复。

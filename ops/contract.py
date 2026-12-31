@@ -35,6 +35,15 @@ FILES = {
     "i18n/en.json",
     "i18n/zh-CN.json",
 }
+STORAGE = {
+    "modes": ["enabled", "disabled"],
+    "inspection": "original-volumes-v1",
+    "data": 1,
+    "content": 1,
+    "rules": 3,
+    "protocol": "1.4",
+    "migration": "none",
+}
 MAX_ZIP = 64 << 20
 MAX_EXPANDED = 16 << 20
 SHA = r"[a-f0-9]{64}"
@@ -267,7 +276,7 @@ def release_record(release, commit, manifest, package, supporting, *, draft=Fals
         }
     meta = parse_json(manifest)
     require(
-        set(meta)
+        set(meta) - {"storage"}
         == {
             "repository",
             "commit",
@@ -292,6 +301,12 @@ def release_record(release, commit, manifest, package, supporting, *, draft=Fals
         and meta["data"] == 1,
         "incompatible release contract",
     )
+    # Pre-policy manifests remain valid for legacy, backed installations only.
+    if "storage" in meta:
+        require(
+            canonical(meta["storage"]) == canonical(STORAGE),
+            "unsupported storage transition",
+        )
     require(version(meta["previous"]) < version(v), "invalid predecessor")
     require(
         set(meta["images"]) == {"amd64", "arm64"}

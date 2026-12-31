@@ -29,6 +29,7 @@ docker build --network=none --provenance=false --platform "linux/$arch" -t "lant
 docker image save "lantern:ready-$arch" > "artifacts/lantern-$arch.tar"
 python3 -B tools/runtime_image.py verify "$arch" "artifacts/lantern-$arch.tar"
 verified_sha="$(sha256sum "artifacts/lantern-$arch.tar" | cut -d ' ' -f1)"
+sudo -n env LANTERN_SHORT_GUEST=isolated python3 -I -B ../ops/smoke_original.py "$arch"
 if ! sudo -n env LANTERN_SHORT_GUEST=isolated LANTERN_EVIDENCE_DIR="$root/evidence" python3 -I -B ../ops/measure.py "$arch" candidate > "$root/metrics.json"; then
   # Emit only the redacted report. Docker output, HTTP bodies and fixture volumes stay private.
   python3 -I -B ../ops/measure_evidence.py "$root/metrics.json"

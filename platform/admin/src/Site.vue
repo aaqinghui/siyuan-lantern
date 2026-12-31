@@ -281,7 +281,10 @@ const linked = (hash: string) =>
               'purge',
               '永久删除 ' +
                 d.Pages.length +
-                ' 篇及独占文件，成功后释放地址。备份仍可能留有副本。',
+                ' 篇及独占文件，成功后释放地址。' +
+                (data?.Maintenance?.Mode === 'disabled'
+                  ? '此操作不可撤销，本站没有备份。'
+                  : '备份仍可能留有副本。'),
               { Terminate: true },
               true,
             )

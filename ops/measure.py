@@ -8,7 +8,7 @@ import hashlib
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_evidence import Trace, clock, volumes
+from measure_evidence import ClockSampler, Trace, clock, error_code, stable_clock, volumes
 
 
 def uid():
@@ -48,11 +48,14 @@ evidence_root = os.environ.get("LANTERN_EVIDENCE_DIR") or tempfile.mkdtemp(
     prefix="lantern-results-"
 )
 trace = Trace(handle, evidence_root)
+phase="image-inspect"
+clock_sampler=ClockSampler(trace.start, lambda:phase)
 trace.report.update(arch=arch, profile=profile, cold_only=cold, emulation=qemu)
 try:
     image = docker("image", "inspect", image, "--format", "{{.Id}}")
-except Exception:
-    trace.complete(False, failure={"category": "image-unavailable"})
+except Exception as exc:
+    trace.report["clock"]=clock_sampler.finish()
+    trace.complete(False, failure={"category": "image-unavailable","phase":phase,"code":error_code(exc)})
     print(json.dumps(trace.report))
     sys.exit(1)
 with socket.socket() as s:
@@ -111,7 +114,7 @@ rollback = []
 success = False
 initialized = False
 launched = False
-clock_stats = {"backward_samples": 0, "max_wall_skew_ms": 0}
+memory_fault = {}
 
 
 def event_lines():
@@ -142,19 +145,10 @@ def capture(name):
 
 
 def monitor():
-    previous = trace.start
+    # Only the original writer's cgroup is sampled here. ClockSampler remains
+    # active across shutdown, checkpoint, restart and the final offline read.
     while not end.is_set():
         try:
-            current = clock()
-            skew = (current["utc_ms"] - trace.start["utc_ms"]) - (
-                current["monotonic_ms"] - trace.start["monotonic_ms"]
-            )
-            clock_stats["max_wall_skew_ms"] = max(
-                clock_stats["max_wall_skew_ms"], abs(skew)
-            )
-            if current["utc_ms"] < previous["utc_ms"]:
-                clock_stats["backward_samples"] += 1
-            previous = current
             st = (proc / "status").read_text()
             m = [
                 int(re.search(x + r":\s*(\d+)", st)[1]) / 1024
@@ -167,8 +161,8 @@ def monitor():
             s = (cg / "memory.stat").read_text()
             m += [m[2] - int(re.search(r"inactive_file (\d+)", s)[1]) / 1048576]
             samples.setdefault(phase, []).append(m)
-        except Exception:
-            clock_stats["sampling_interrupted"] = True
+        except Exception as exc:
+            memory_fault.update(phase=phase,code=error_code(exc))
             return
         end.wait(0.02)
 
@@ -382,6 +376,7 @@ def verify():
 
 
 try:
+    phase="initialize"
     docker("run", "--rm", "--network=none", *opt, *cmd, "-init")
     initialized = True
     roots = {
@@ -396,6 +391,7 @@ try:
         "unexpected fixture volume",
     )
     capture("initialized")
+    phase="boot"
     docker("run", "--name", handle, "-d", "-p", f"127.0.0.1:{port}:8844", *opt, *cmd)
     launched = True
     pid = docker("inspect", "--format", "{{.State.Pid}}", handle)
@@ -534,13 +530,18 @@ try:
         events = (cg / "memory.events").read_text().splitlines()
         rollback = []
         if profile == "candidate":
+            phase="checkpoint-stop"
             docker("stop", "--time", "25", handle)
+            phase="pre-checkpoint-inspect"
             docker("run", "--rm", *opt, *cmd, "-inspect")
+            phase="checkpoint"
             ensure(
                 docker("run", "--rm", *opt, *cmd, "-checkpoint") == "verified",
                 "encrypted checkpoint",
             )
+            phase="post-checkpoint-inspect"
             docker("run", "--rm", *opt, *cmd, "-inspect")
+            phase="restart"
             docker("start", handle)
             for _ in range(100):
                 try:
@@ -553,11 +554,13 @@ try:
             )
             login()
             assert len(adm("snapshot")["Maintenance"]["Points"]) == 2
+            phase="restart-withdraw"
             adm("withdraw", Source="article", Terminate=True, Reauth=pwd)
             request(url, expected=404)
             request(download, expected=404)
             request(file_url, expected=404)
             if os.environ.get("LANTERN_COMPARE_IMAGES") == "review":
+                phase="predecessor-check"
                 docker("stop", "--time", "25", handle)
                 for tag in (
                     "lantern:prior-" + arch,
@@ -633,6 +636,7 @@ try:
 except BaseException as exc:
     failure = {
         "phase": phase,
+        "code":error_code(exc),
         "category": type(exc).__name__
         if type(exc).__name__
         in {
@@ -653,6 +657,8 @@ except BaseException as exc:
         failure["original"] = last_write.copy()
     if trace.report["actions"] and trace.report["actions"][-1]["result"] != "ok":
         failure["failed_request"] = trace.report["actions"][-1].copy()
+        if failure["failed_request"].get("http") is not None:
+            failure["code"]=failure["failed_request"]["http"]
     trace.report.update(failure=failure, outcome="failed")
     trace.save()
     if launched:
@@ -663,6 +669,8 @@ finally:
     end.set()
     if monitor_thread:
         monitor_thread.join(timeout=2)
+        if monitor_thread.is_alive():
+            memory_fault.update(phase=phase,code="monitor-timeout")
     events = events or event_lines()
     keys = [
         "rss",
@@ -680,10 +688,12 @@ finally:
         for k, rows in samples.items()
         if rows
     }
-    trace.report.update(image=image, metrics=metrics, events=events, clock=clock_stats)
+    trace.report.update(image=image, metrics=metrics, events=events, memory_fault=memory_fault)
     trace.save()
     offline = {"stopped": not launched, "inspect": False}
+    offline_error=None
     if launched:
+        phase="final-stop"
         try:
             docker("stop", "--time", "25", handle)
             offline["stopped"] = (
@@ -692,20 +702,30 @@ finally:
             offline["oom_killed"] = (
                 docker("inspect", "--format", "{{.State.OOMKilled}}", handle) == "true"
             )
-        except Exception:
+        except Exception as exc:
             offline["stop_error"] = True
+            offline_error={"phase":phase,"code":error_code(exc),"category":"stop-failed"}
     if initialized and offline["stopped"]:
+        phase="final-inspect"
         try:
             docker("run", "--rm", "--network=none", *opt, *cmd, "-inspect")
             offline["inspect"] = True
-        except Exception:
+        except Exception as exc:
             offline["inspect_error"] = True
+            offline_error=offline_error or {"phase":phase,"code":error_code(exc),"category":"inspect-failed"}
+        phase="stopped-readback"
         capture("stopped")
+    if offline_error is not None:
+        offline["failure"]=offline_error
     commits = points[-1]["commits"] if points else {}
+    clock_stats=clock_sampler.finish()
+    trace.report["clock"]=clock_stats
     success = bool(
         success
         and events
-        and not clock_stats.get("sampling_interrupted")
+        and not memory_fault
+        and offline_error is None
+        and stable_clock(clock_stats)
         and offline["inspect"]
         and not offline.get("oom_killed")
         and commits.get("consistent")
@@ -714,7 +734,14 @@ finally:
         and not commits.get("guard", {}).get("pending")
     )
     if not success and failure is None:
-        failure = {"phase": phase, "category": "offline-or-monitor-failed"}
+        if offline_error is not None:
+            failure=offline_error
+        elif memory_fault:
+            failure={"category":"memory-sampling-failed", **memory_fault}
+        elif not stable_clock(clock_stats):
+            failure={"phase":phase,"category":"unstable-or-incomplete-clock","code":"clock-incomplete",**clock_stats.get("fault",{})}
+        else:
+            failure={"phase":phase,"category":"offline-or-monitor-failed","code":"incomplete-evidence"}
     summary = dict(
         checkpoint_restart_revoke=bool(success and profile == "candidate" and not cold),
         attachment_bytes=len(payload)
@@ -738,10 +765,11 @@ finally:
             for vol in vols:
                 docker("volume", "rm", vol)
             summary["volumes_retained"] = False
-        except Exception:
+        except Exception as exc:
             success = False
             summary["failure"] = {
                 "phase": "cleanup",
+                "code":error_code(exc),
                 "category": "fixture-cleanup-incomplete",
             }
     print(json.dumps(trace.complete(success, **summary)), flush=True)

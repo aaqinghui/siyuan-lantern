@@ -27,6 +27,7 @@ from contract import (
     sha,
     version,
 )
+import original
 from github_release import Github
 from host import Host, fsync_dir, GATE
 
@@ -150,8 +151,8 @@ def _next_release(gh, state):
     return gh.pending(active["version"], rejected)
 
 
-def _skip_candidate(gh, host, state, release_id):
-    """No writes. Never classify an error while verifying as a missing promotion."""
+def _skip_candidate(gh, host, state, release_id, *, save=None, prior=None):
+    """Plans are read-only. Reviewed conflicts isolate the current installation."""
     require(
         state.get("phase") in ("settled", "withdrawn")
         and not state.get("pending")
@@ -160,6 +161,7 @@ def _skip_candidate(gh, host, state, release_id):
         and release_id > 0,
         "only an unused next release may be reviewed",
     )
+    original.persisted(host, state)
     active = state["active"]
     verify_local_release(active)
     _confirmed_base(state, active)
@@ -208,31 +210,41 @@ def _skip_candidate(gh, host, state, release_id):
                 "previously active release",
             )
     require(key not in state.get("withdrawn_releases", {}), "withdrawn release")
-    host.evidence(_current_point(state)["backup_sha256"])
+    checked = None
+    if original.disabled(host):
+        original.policy(current[0])
+        original.policy(meta)
+        checked = original.review_witness(host, state, save, prior)
+    else:
+        host.evidence(_current_point(state)["backup_sha256"])
     host.healthy(active["image"])
     host.business(active["image"])
     freeze = gh.confirm_unpromoted(bundle)
     require(_next_release(gh, state) == release_id, "release queue changed")
-    return {
-        "action": "skip-unpromoted",
-        "state_sha256": sha(canonical(state)),
-        "active_receipt": active["receipt"],
-        "release_id": release_id,
-        "version": meta["version"],
-        "previous": meta["previous"],
-        "commit": meta["commit"],
-        "receipt_sha256": key,
-        "freeze": freeze,
-    }, bundle
+    return (
+        {
+            "action": "skip-unpromoted",
+            "state_sha256": sha(canonical(state)),
+            "active_receipt": active["receipt"],
+            "release_id": release_id,
+            "version": meta["version"],
+            "previous": meta["previous"],
+            "commit": meta["commit"],
+            "receipt_sha256": key,
+            "freeze": freeze,
+        },
+        bundle,
+        checked,
+    )
 
 
 def skip_plan(gh, host, state, release_id):
-    plan, bundle = _skip_candidate(gh, host, state, release_id)
+    plan, bundle, _ = _skip_candidate(gh, host, state, release_id)
     gh.recheck_unpromoted(bundle, plan["freeze"])
     return plan
 
 
-def skip_reviewed(gh, host, state, save, path, now=None):
+def skip_reviewed(gh, host, state, save, path, now=None, *, prior=None):
     info = path.lstat()
     require(
         stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
@@ -258,7 +270,11 @@ def skip_reviewed(gh, host, state, save, path, now=None):
         )
 
     require(inside_window(), "exclusive owner window missing or expired")
-    plan, bundle = _skip_candidate(gh, host, state, entry.get("release_id"))
+    if original.disabled(host) and prior is None:
+        prior = check_recovery_input(host, state, "skip-unpromoted", save)
+    plan, bundle, checked = _skip_candidate(
+        gh, host, state, entry.get("release_id"), save=save, prior=prior
+    )
     require(
         set(entry) == set(plan) | {"approved_at", "evidence_sha256", "exclusive_until"}
         and all(entry[name] == value for name, value in plan.items()),
@@ -268,6 +284,8 @@ def skip_reviewed(gh, host, state, save, path, now=None):
         **state,
         "unpromoted_skips": {**_skips(state), str(entry["release_id"]): entry},
     }
+    if checked is not None:
+        fresh["volume_check"] = checked
     # The queue lookup and approval comparison above may have taken time.
     # Under state_lock and the owner freeze, recheck BOTH remote observations
     # around signature reads. Nothing below can reach GitHub or the host.
@@ -282,6 +300,7 @@ def skip_reviewed(gh, host, state, save, path, now=None):
 
 
 def _from_settled(gh, host, state, save, requested=None):
+    original.persisted(host, state)
     # Persist the read-only phase before any provider call. A queued release must
     # never cause an unverified, withdrawn or substituted current package to be skipped.
     _skips(
@@ -305,6 +324,7 @@ def _from_settled(gh, host, state, save, requested=None):
 
 
 def reconcile(gh, host, state, save, release_id, adopt=False, retry_store=False):
+    original.persisted(host, state)
     if state.get("phase") == "settled" and not adopt:
         return _from_settled(gh, host, state, save, release_id)
     return _apply(gh, host, state, save, release_id, adopt, retry_store)
@@ -321,9 +341,19 @@ def _apply(
     *,
     queue_checked=False,
 ):
+    original.persisted(host, state)
     require(
         state.get("phase")
-        in {"settled", "healthy", "publishing", "verifying", "adopt", "withdrawn"},
+        in {
+            "settled",
+            "healthy",
+            "publishing",
+            "verifying",
+            "adopt",
+            "adopting",
+            "withdrawn",
+        }
+        and adopt == (state.get("phase") in ("adopt", "adopting")),
         "interrupted deployment requires inspection",
     )
     require(
@@ -334,6 +364,8 @@ def _apply(
     args = gh.fetch(release_id)
     meta, raw, package, receipt = args
     gh.verify(*args)
+    if original.disabled(host):
+        original.policy(meta)
     v = meta["version"]
     require(
         not any(
@@ -354,6 +386,19 @@ def _apply(
         "contract": meta["contract"],
         "data": meta["data"],
     }
+
+    if adopt:
+        require(
+            state == {"phase": "adopt"}
+            or (
+                original.disabled(host)
+                and state["phase"] == "adopting"
+                and state["active"] == action
+                and not state.get("pending")
+                and not state.get("store_targets")
+            ),
+            "cannot adopt twice or change the first release",
+        )
 
     def phase(name, **kwargs):
         state.update(phase=name, **kwargs)
@@ -443,9 +488,7 @@ def _apply(
     def remember():
         state.setdefault("store_seen", {})[key] = observation
 
-    if adopt:
-        require(state == {"phase": "adopt"}, "cannot adopt twice")
-    else:
+    if not adopt:
         if version(v) < version(old["version"]):
             return "older release ignored"
         if v == old["version"]:
@@ -464,14 +507,21 @@ def _apply(
             )
     if adopt or v != old["version"]:
         previous = target if adopt else old["image"]
-        host.preflight(previous, target)
+        if adopt and original.disabled(host):
+            host.preflight(previous, target, adopt=True)
+        else:
+            host.preflight(previous, target)
         host.healthy(previous)
+        if original.disabled(host):
+            baseline = original.prepare(gh, host, state, action, meta, adopt, save)
         try:
             status = host.market(
                 store_meta, package, "verify" if key in seen else "preflight"
             )
             if status == "verified":
                 remember()
+                if adopt and original.disabled(host):
+                    save(state)
             require(
                 (status == "absent" and key not in seen)
                 or (adopt and status == "verified"),
@@ -482,92 +532,106 @@ def _apply(
                 # Visibility changed between the first check and candidate preflight.
                 phase("verifying" if state["phase"] == "settled" else state["phase"])
             raise
-        # Candidate inputs are tentative until preflight succeeds. Persist the
-        # predecessor and the pending receipt in the same atomic state write.
-        # Observations are independent and must survive a failed preflight.
-        phase(
-            "switching",
-            store_targets={**state.get("store_targets", {}), key: binding},
-            pending=action,
-            rollback=None if adopt else old,
-            rollback_recovery=None if adopt else _current_point(state),
-            candidate_recovery={
-                "receipt": key,
-                "backup_sha256": None,
-                "drill_sha256": None,
-            },
-        )
-        started = False
-        host.isolate()
-        try:
-            host.stop(previous)
-            host.inspect(previous)
-            digest = host.checkpoint(previous)
-            require(re.fullmatch(SHA, digest), "invalid checkpoint reference")
+        if original.disabled(host):
+            original.activate(
+                host, state, phase, action, binding, baseline, adopt, save
+            )
+        else:
+            # Candidate inputs are tentative until preflight succeeds. Persist the
+            # predecessor and the pending receipt in the same atomic state write.
+            # Observations are independent and must survive a failed preflight.
             phase(
-                "checkpoint",
-                candidate_recovery={**_candidate_point(state), "backup_sha256": digest},
+                "switching",
+                store_targets={**state.get("store_targets", {}), key: binding},
+                pending=action,
+                rollback=None if adopt else old,
+                rollback_recovery=None if adopt else _current_point(state),
+                candidate_recovery={
+                    "receipt": key,
+                    "backup_sha256": None,
+                    "drill_sha256": None,
+                },
             )
-            require(
-                host.rehearse(previous, target, digest) == digest,
-                "independent restore failed",
-            )
-            phase(
-                "drilled",
-                candidate_recovery={**_candidate_point(state), "drill_sha256": digest},
-            )
-            host.inspect(target)
-            started = True
-            host.start(target)
-            host.healthy(target)
-        except Exception:
-            phase("recovering")
+            started = False
+            host.isolate()
             try:
-                if started:
-                    host.stop(target)
-                host.rollback_capable(previous)
+                host.stop(previous)
                 host.inspect(previous)
-                host.start(previous)
-                host.healthy(previous)
+                digest = host.checkpoint(previous)
+                require(re.fullmatch(SHA, digest), "invalid checkpoint reference")
+                phase(
+                    "checkpoint",
+                    candidate_recovery={
+                        **_candidate_point(state),
+                        "backup_sha256": digest,
+                    },
+                )
+                require(
+                    host.rehearse(previous, target, digest) == digest,
+                    "independent restore failed",
+                )
+                phase(
+                    "drilled",
+                    candidate_recovery={
+                        **_candidate_point(state),
+                        "drill_sha256": digest,
+                    },
+                )
+                host.inspect(target)
+                started = True
+                host.start(target)
+                host.healthy(target)
+            except Exception:
+                phase("recovering")
+                try:
+                    if started:
+                        host.stop(target)
+                    host.rollback_capable(previous)
+                    host.inspect(previous)
+                    host.start(previous)
+                    host.healthy(previous)
+                    host.reopen()
+                    host.business(previous)
+                except Exception:
+                    phase("isolated")
+                    host.isolate()
+                    raise Refuse(
+                        "cannot prove rollback compatibility; keep isolated"
+                    ) from None
+                if adopt:
+                    phase("adoption-failed")
+                else:
+                    phase(
+                        "rolled-back",
+                        active=old,
+                        **_activate_point(state["rollback_recovery"], old),
+                    )
+                raise Refuse("previous service restored; review required") from None
+            phase(
+                "switch-verified",
+                active=action,
+                prior=old,
+                **_activate_point(_candidate_point(state), action),
+            )
+            try:
                 host.reopen()
-                host.business(previous)
+                host.business(target)
             except Exception:
                 phase("isolated")
                 host.isolate()
-                raise Refuse(
-                    "cannot prove rollback compatibility; keep isolated"
-                ) from None
-            if adopt:
-                phase("adoption-failed")
-            else:
-                phase(
-                    "rolled-back",
-                    active=old,
-                    **_activate_point(state["rollback_recovery"], old),
-                )
-            raise Refuse("previous service restored; review required") from None
-        phase(
-            "switch-verified",
-            active=action,
-            prior=old,
-            **_activate_point(_candidate_point(state), action),
-        )
-        try:
-            host.reopen()
-            host.business(target)
-        except Exception:
-            phase("isolated")
-            host.isolate()
-            raise Refuse("post-maintenance business check failed") from None
-        phase(
-            "healthy",
-            pending=None,
-            candidate_recovery=None,
-            rollback=None,
-            rollback_recovery=None,
-        )
-    # Only a complete recovery pair bound to the active receipt can authorize a store operation.
-    host.evidence(_current_point(state)["backup_sha256"])
+                raise Refuse("post-maintenance business check failed") from None
+            phase(
+                "healthy",
+                pending=None,
+                candidate_recovery=None,
+                rollback=None,
+                rollback_recovery=None,
+            )
+    # Never manufacture a checkpoint or accept one as a volume witness.
+    if original.disabled(host):
+        original.verify_active(host, state, save)
+    else:
+        host.evidence(_current_point(state)["backup_sha256"])
     host.healthy(target)
     host.business(target)
     fresh = gh.fetch(release_id)
@@ -609,6 +673,9 @@ def _apply(
             phase("settled")
             return "store reconciled"
         require(status == "absent", "ambiguous retry")
+    if original.disabled(host):
+        # A store retry or slow provider check must not reuse a stale witness.
+        original.verify_active(host, state, save)
     phase("publishing", upload_attempt=state.get("upload_attempt", 0) + 1)
     require(
         host.market(store_meta, package, "publish") == "verified", "market not verified"
@@ -632,8 +699,20 @@ def verify_local_release(row):
     version(row["version"])
 
 
-def check_recovery_input(host, state, op):
+def check_recovery_input(host, state, op, save=None, *, prior=None):
     # Also called by the CLI before consuming approval or changing the saved phase.
+    checked = None
+    original.persisted(host, state)
+    if original.disabled(host):
+        require(
+            op in ("retry-store", "ack-withdrawal", "skip-unpromoted"),
+            "no restore or rollback on original volumes",
+        )
+        require(
+            state.get("phase") in ("settled", "withdrawn", "verifying", "publishing"),
+            "not a reviewable state",
+        )
+        checked = original.review_witness(host, state, save, prior)
     if op == "ack-withdrawal":
         require(
             state.get("phase") in ("verifying", "publishing"),
@@ -683,6 +762,7 @@ def check_recovery_input(host, state, op):
             and state.get("active") in (previous, pending),
             "broken local rollback chain",
         )
+    return checked
 
 
 def accept_review(path, state, operation, save, now=None, host=None):
@@ -737,9 +817,9 @@ def accept_review(path, state, operation, save, now=None, host=None):
     save(state)
 
 
-def recover(gh, host, state, save, op):
+def recover(gh, host, state, save, op, *, prior=None):
     current = state["phase"]
-    check_recovery_input(host, state, op)
+    checked = check_recovery_input(host, state, op, save, prior=prior)
     if op == "bind-first-point":
         approval = state.get("last_review", {})
         ref = approval.get("point_sha256")
@@ -798,6 +878,8 @@ def recover(gh, host, state, save, op):
             host.market(meta, b"", "confirm-withdrawal") == "withdrawn",
             "withdrawal not confirmed",
         )
+        if checked is not None:
+            state["volume_check"] = original.review_witness(host, state, save, checked)
         state.setdefault("store_seen", {})[key] = identity
         state.setdefault("withdrawn_releases", {})[key] = {
             "identity": identity,
@@ -812,6 +894,9 @@ def recover(gh, host, state, save, op):
         )
     if op == "retry-store":
         require(current == "publishing", "no uncertain upload")
+        if checked is not None and checked != state["volume_check"]:
+            state["volume_check"] = checked
+            save(state)
         return reconcile(
             gh, host, state, save, state["active"]["release"], retry_store=True
         )
@@ -925,6 +1010,8 @@ def state_lock():
 
 
 def poll(gh, host, state, save):
+    original.persisted(host, state)
+    original.hold_interrupted(host, state)
     current = state["phase"]
     if current == "settled":
         return _from_settled(gh, host, state, save)
@@ -972,6 +1059,17 @@ def main():
         metavar="RELEASE_ID",
         help="verify the first installation digest without starting or initializing",
     )
+    group.add_argument(
+        "--prepare-first",
+        type=int,
+        metavar="RELEASE_ID",
+        help="authenticate and preflight empty original volumes; never initialize",
+    )
+    parser.add_argument(
+        "--require-no-backup",
+        action="store_true",
+        help="reject a missing or different local storage policy",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     require(
@@ -1000,6 +1098,10 @@ def main():
         )
         gh = None
         host = Host(cfg)
+        require(
+            args.require_no_backup == original.disabled(host),
+            "controller mode must match the explicit installation policy",
+        )
 
         def save(row):
             row["repository_id"] = cfg["repository_id"]
@@ -1018,11 +1120,21 @@ def main():
                 row.get("repository_id") == cfg["repository_id"],
                 "repository identity changed",
             )
+            original.persisted(host, row)
             return row
 
+        # Re-close an interrupted opening even if the provider is offline.
+        if (
+            original.disabled(host)
+            and state_path.exists()
+            and args.plan_skip is None
+            and args.plan_first is None
+        ):
+            original.hold_interrupted(host, load_state())
+        prior = None
         if args.recover:
             state = load_state()
-            check_recovery_input(host, state, args.recover)
+            prior = check_recovery_input(host, state, args.recover, save)
         if not local_only:
             gh = Github()
             require(
@@ -1040,7 +1152,12 @@ def main():
             else:
                 print(
                     skip_reviewed(
-                        gh, host, state, save, SETTINGS.with_name("recovery.json")
+                        gh,
+                        host,
+                        state,
+                        save,
+                        SETTINGS.with_name("recovery.json"),
+                        prior=prior,
                     )
                 )
             return
@@ -1052,18 +1169,34 @@ def main():
                 save,
                 host=host,
             )
-            print(recover(gh, host, state, save, args.recover))
+            print(recover(gh, host, state, save, args.recover, prior=prior))
             return
         require(not GATE.exists(), "maintenance marker must be reviewed")
-        if args.plan_first is not None:
+        if args.plan_first is not None or args.prepare_first is not None:
             require(not state_path.exists(), "already initialized")
-            bundle = gh.fetch(args.plan_first)
+            bundle = gh.fetch(
+                args.plan_first if args.plan_first is not None else args.prepare_first
+            )
             gh.verify(*bundle)
+            if original.disabled(host):
+                original.policy(bundle[0])
+            if args.prepare_first is not None:
+                require(
+                    original.disabled(host), "only for fresh unbacked installations"
+                )
+                host.prepare_first(bundle[0]["images"]["amd64"])
             print("Verified", bundle[0]["version"], bundle[0]["images"]["amd64"])
             return
         if args.adopt is not None:
-            require(not state_path.exists(), "already initialized")
             state = {"phase": "adopt"}
+            if state_path.exists():
+                state = load_state()
+                require(
+                    original.disabled(host)
+                    and state["phase"] == "adopting"
+                    and state["active"]["release"] == args.adopt,
+                    "already initialized",
+                )
             release_id = args.adopt
         else:
             state = load_state()

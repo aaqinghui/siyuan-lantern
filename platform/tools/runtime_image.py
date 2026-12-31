@@ -63,7 +63,12 @@ def prepare(out, arch, loader):
     for leaf in ("data", "guard", "backups"):
         (out / "volumes" / leaf).mkdir(mode=0o700, parents=True)
     for src in ["reader", "dist/admin"]:
-        shutil.copytree(src, out / src)
+        public = out / src
+        shutil.copytree(src, public)
+        # A private checkout may use umask 0077. Normalize only the published
+        # static copies in the scratch context, never source files or volumes.
+        for item in (public, *public.rglob("*")):
+            item.chmod(0o755 if item.is_dir() else 0o644)
     for src in [
         "artifacts/NOTICE-ui.txt",
         "verification/NOTICE-musl.txt",
@@ -136,6 +141,12 @@ def verify(archive, arch):
                         and "\\" not in entry.name,
                         "unsafe layer entry",
                     )
+                    if path.parts[:2] in (("app", "reader"), ("app", "dist")):
+                        check(
+                            entry.mode & (0o001 if entry.isdir() else 0o004)
+                            and not entry.mode & 0o022,
+                            "unreadable or writable public static path",
+                        )
                     if entry.isdir():
                         if str(path) in ("data", "guard", "backups"):
                             check(

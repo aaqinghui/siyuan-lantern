@@ -163,6 +163,13 @@ refresh();
         </div>
       </header>
       <p v-if="busy">正在处理，请等待核实…</p>
+      <p
+        v-if="data?.Maintenance?.Mode === 'disabled'"
+        class="panel warning"
+        role="status"
+      >
+        无备份模式。磁盘损坏无法恢复数据。管理身份恢复证明只能找回登录权限。
+      </p>
       <section class="panel warning" v-if="recovery">
         <h2>单独保存恢复证明</h2>
         <p>请保存在创作设备以外的安全位置。离开后无法再次查看。</p>
@@ -229,7 +236,13 @@ refresh();
               →</b
             ></button
           ><button class="line" @click="go('维护')">
-            最近有效备份 <b>{{ stamp(data.Maintenance.Valid) }} →</b>
+            <template v-if="data.Maintenance.Mode === 'disabled'"
+              >存储策略 <b>备份已停用 →</b></template
+            >
+            <template v-else
+              >最近有效备份
+              <b>{{ stamp(data.Maintenance.Valid) }} →</b></template
+            >
           </button>
         </section>
         <section class="panel">
@@ -364,7 +377,7 @@ refresh();
                 max="3650"
                 v-model.number="config.Retention"
                 required /></label
-            ><label
+            ><label v-if="data?.Maintenance?.Mode !== 'disabled'"
               >保留备份份数<input
                 type="number"
                 min="1"
@@ -373,7 +386,7 @@ refresh();
                 required
             /></label>
           </div>
-          <label class="check"
+          <label v-if="data?.Maintenance?.Mode !== 'disabled'" class="check"
             ><input
               type="checkbox"
               v-model="config.AutoBackup"

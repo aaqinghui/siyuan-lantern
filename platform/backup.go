@@ -41,10 +41,13 @@ type Bundle struct {
 }
 
 func (e *Engine) report() M {
+	if e.NoBackup {
+		return M{"Mode": disabledMode, "Free": available(e.Data)}
+	}
 	a := &e.maintenance
 	a.Lock()
 	defer a.Unlock()
-	return M{"Job": a.latest, "Checking": a.Checking, "Attempt": a.Attempt, "Valid": a.Valid, "Drill": a.Drill, "Error": a.Error, "Points": slices.Clone(a.Points), "Free": available(e.Data), "BackupFree": available(e.Backups)}
+	return M{"Mode": e.mode(), "Job": a.latest, "Checking": a.Checking, "Attempt": a.Attempt, "Valid": a.Valid, "Drill": a.Drill, "Error": a.Error, "Points": slices.Clone(a.Points), "Free": available(e.Data), "BackupFree": available(e.Backups)}
 }
 func cipherFor(path string) (cipher.AEAD, error) {
 	key, x := os.ReadFile(path)
@@ -77,6 +80,9 @@ func readPart(r io.Reader, c cipher.AEAD, name string) ([]byte, error) {
 	return c.Open(nil, nil, b, []byte(name))
 }
 func (e *Engine) unpack(path, keyfile string, unknown, load bool) (*Bundle, error) {
+	if e.NoBackup {
+		return nil, denied
+	}
 	stat, x := os.Lstat(path)
 	if x != nil || !stat.Mode().IsRegular() {
 		return nil, invalid
@@ -124,6 +130,9 @@ func (e *Engine) unpack(path, keyfile string, unknown, load bool) (*Bundle, erro
 	return &b, nil
 }
 func (e *Engine) checkPoints() {
+	if e.NoBackup {
+		return
+	}
 	entries, err := os.ReadDir(e.Backups)
 	if err != nil {
 		e.maintenance.Lock()
@@ -167,6 +176,9 @@ func (e *Engine) checkPoints() {
 
 // checkpoint owns a stopped instance. Rotation resumes on the next regular backup.
 func (e *Engine) checkpoint() (err error) {
+	if e.NoBackup {
+		return denied
+	}
 	defer func() {
 		if x := e.close(); x != nil {
 			err = x
@@ -187,6 +199,9 @@ func (e *Engine) checkpoint() (err error) {
 }
 func (e *Engine) backup() (*Bundle, error) { return e.createPoint(true) }
 func (e *Engine) createPoint(rotate bool) (point *Bundle, err error) {
+	if e.NoBackup {
+		return nil, denied
+	}
 	e.progress("检查当前版本和容量", 0, 0)
 	a := &e.maintenance
 	a.Lock()
@@ -488,6 +503,9 @@ func (e *Engine) maintain(p Principal, r Request) (any, error) {
 	return e.maintainLocked(p, r)
 }
 func (e *Engine) maintainLocked(p Principal, r Request) (any, error) {
+	if e.NoBackup {
+		return nil, denied
+	}
 	a := &e.maintenance
 	v, n, x := e.read()
 	if x != nil || p.check(v.S, n) != nil || p.ID != "author" {
@@ -564,6 +582,9 @@ func (e *Engine) maintainLocked(p Principal, r Request) (any, error) {
 
 // Disaster import is only available during an explicitly new, independent installation.
 func (e *Engine) importUnknown(path, keyfile string) error {
+	if e.NoBackup {
+		return denied
+	}
 	b, x := e.unpack(path, keyfile, true, true)
 	if x != nil {
 		return x
@@ -601,6 +622,9 @@ func (e *Engine) importUnknown(path, keyfile string) error {
 	}})
 }
 func (e *Engine) scheduled() {
+	if e.maintenanceClosed() {
+		return
+	}
 	v, n, x := e.read()
 	if x != nil {
 		return
@@ -610,6 +634,9 @@ func (e *Engine) scheduled() {
 		if d.Status == "bin" && d.CleanAt <= n || d.Status == "cleaning" {
 			_, _ = e.command(Principal{"author", v.S.Auth.Generation, n + 60000, v.S.Recovery}, Request{Action: "purge", ID: id(), Target: d.ID, Revision: d.Revision, Terminate: true})
 		}
+	}
+	if e.NoBackup {
+		return
 	}
 	a := &e.maintenance
 	if !a.job.TryLock() {

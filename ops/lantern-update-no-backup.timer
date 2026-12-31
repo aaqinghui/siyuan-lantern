@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a promoted Lantern release on original volumes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+Unit=lantern-update-no-backup.service
+
+[Install]
+WantedBy=timers.target

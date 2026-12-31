@@ -285,7 +285,7 @@ func (e *Engine) identity(w http.ResponseWriter, r *http.Request, l Login) (any,
 			return nil, authFailed
 		}
 		if l.Action == "resume" {
-			return M{"Draft": s.Auth.Draft, "Base": s.Settings.Base}, nil
+			return M{"Draft": s.Auth.Draft, "Base": s.Settings.Base, "BackupMode": e.mode()}, nil
 		}
 		if !recover {
 			if _, x := time.LoadLocation(l.Zone); x != nil || l.Zone == "" || strings.TrimSpace(l.Name) == "" || len(l.Name) > 160 {

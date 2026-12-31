@@ -35,7 +35,10 @@ func previewProjection(v View, d *Destination) *Destination {
 // No public projection exists outside the current destination. Check both
 // granted members and pending work before persisting the separate K receipt.
 func (e *Engine) verifyWithdrawal(p Principal, opID string) error {
-	return e.write(Change{Actor: p.ID, Op: opID, Action: "verify", Apply: func(s *State, n int64) error {
+	return e.checkWithdrawal(p, opID, false)
+}
+func (e *Engine) checkWithdrawal(p Principal, opID string, admitted bool) error {
+	return e.write(Change{Actor: p.ID, Op: opID, Action: "verify", finishWithdrawal: admitted, Apply: func(s *State, n int64) error {
 		if p.ID != "author" || p.check(s, n) != nil {
 			return denied
 		}

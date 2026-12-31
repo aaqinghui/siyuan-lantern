@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-export async function server() {
+export async function server({ noBackup = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "lantern-run-"));
   const port = net.createServer();
   port.listen(0, "127.0.0.1");
@@ -17,7 +17,9 @@ export async function server() {
     ...process.env,
     DATA_DIR: join(root, "data"),
     GUARD_DIR: join(root, "guard"),
-    BACKUP_DIR: join(root, "backups"),
+    LANTERN_BACKUP_MODE: noBackup ? "disabled" : "enabled",
+    LANTERN_GATE_DIR: "",
+    BACKUP_DIR: noBackup ? "" : join(root, "backups"),
     LISTEN: address,
     PUBLIC_URL: "http://" + address + "/",
     TLS_CERT: "",
