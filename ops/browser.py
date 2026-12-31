@@ -18,13 +18,14 @@ LOCK = ROOT / "ops/browser.lock.json"
 if os.environ.get("GITHUB_REF") == "refs/heads/ci/isolated-20270101-887f14" and os.environ.get("TRIAL_ARCHIVE"):
     LOCK = Path(os.environ["RUNNER_TEMP"]) / "trial-browser.json"
 INPUTS = ("platform/package.json", "platform/package-lock.json", "ops/browser.Dockerfile",
-          "ops/browser.py", ".github/workflows/warm.yml", "ops/check.sh",
+          "ops/browser.py", ".github/workflows/isolate.yml", "ops/check.sh",
           ".github/actions/dependencies/action.yml")
 PROBE = """
 const pw = require('playwright');
 (async () => {
   for (const engine of [pw.chromium, pw.webkit]) {
     const browser = await engine.launch();
+    console.log("Container probe passed",engine.name(),browser.version());
     await browser.close();
   }
 })().catch(() => process.exit(1))
@@ -79,7 +80,7 @@ def probe(image, inputs):
     subprocess.run(docker(image) + ["node", "-e", PROBE], check=True, timeout=45)
 
 
-def build(archive):
+def build(archive, *, node_only=False):
     inputs = fingerprint()
     # Explicit allowlist. Never copy the checkout, npm config or any test output.
     with tempfile.TemporaryDirectory() as d:
@@ -87,6 +88,10 @@ def build(archive):
         shutil.copyfile(ROOT / "ops/browser.Dockerfile", work / "Dockerfile")
         shutil.copy2(shutil.which("node"), work / "node")
         shutil.copytree(Path(shutil.which("npm")).resolve().parents[1], work / "npm", symlinks=True)
+        if node_only:
+            subprocess.run(["docker", "build", "--progress=plain", "--platform=linux/amd64",
+                            "--target=node-probe", d], check=True)
+            return
         shutil.copytree(APP / "node_modules/playwright-core", work / "playwright-core")
         # BuildKit may report an index digest. Pin the local config ID used by docker run.
         tag = "lantern-browser:seed-" + inputs
@@ -103,7 +108,7 @@ def build(archive):
             print(f"{key}={value}", file=out)
 
 
-def restore(archive):
+def restore(archive, *, required=False):
     row = selected()
     if row:
         try:
@@ -114,6 +119,8 @@ def restore(archive):
             return row["image"]
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             print("Prebuilt unavailable:", type(exc).__name__, flush=True)
+    if required:
+        raise RuntimeError("Exact container required for this trial")
     # Only setup can fall back. Never retry a failed test.
     subprocess.run(["./node_modules/.bin/playwright", "install", "--with-deps", "chromium", "webkit"],
                    cwd=APP, check=True)
@@ -126,10 +133,10 @@ def main():
     archive, state = folder / "lantern-browser.tar", folder / "lantern-browser.mode"
     if action == "select":
         print("archive=" + (selected() or {}).get("archive", ""), file=open(os.environ["GITHUB_OUTPUT"], "a"))
-    elif action == "build":
-        build(archive)
+    elif action in ("node-probe", "build"):
+        build(archive, node_only=action == "node-probe")
     elif action == "prepare":
-        image = restore(archive)
+        image = restore(archive, required=os.environ.get("TRIAL_REQUIRE_IMAGE") == "1")
         state.write_text(image)
         print("Browser environment:", image or "host")
     elif action in ("browser-e2e", "no-backup"):

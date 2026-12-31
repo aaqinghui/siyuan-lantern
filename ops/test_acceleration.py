@@ -50,6 +50,19 @@ class BrowserCache(TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 browser.restore(self.archive)
 
+    def test_required_image_never_substitutes_host_install(self):
+        with patch("browser.subprocess.run") as run, patch("browser.probe") as probe:
+            probe.side_effect = ValueError()
+            with self.assertRaises(RuntimeError):
+                browser.restore(self.archive, required=True)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][:2], ["docker", "load"])
+            self.archive.write_bytes(b"changed")
+            run.reset_mock()
+            with self.assertRaises(RuntimeError):
+                browser.restore(self.archive, required=True)
+            run.assert_not_called()
+
     def test_missing_stale_or_invalid_never_loads(self):
         with patch("browser.subprocess.run") as run:
             self.archive.unlink()
