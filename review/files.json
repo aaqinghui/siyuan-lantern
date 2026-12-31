@@ -12,7 +12,7 @@
     "origin": "new"
   },
   ".github/workflows/isolate.yml": {
-    "sha256": "551bbdfec9049d1d7d6ad26c357e31679a3279cefb7e8ef958199aa2004e9d0b",
+    "sha256": "6ac813bba7bbfad42bed5de495e131ebd9332b0ea9d709f28d3529515397a96e",
     "origin": "new"
   },
   ".github/workflows/prepare.yml": {
@@ -64,7 +64,7 @@
     "origin": "modified"
   },
   "ops/SPEED.md": {
-    "sha256": "7cfe55618c8a4689cb90735edf7ac0dac591a7364b5f3549f5bf4415a84dc447",
+    "sha256": "dfc7e82c115dddbf9f1ca61695e6dc4afb88ca35949be9aeb3c4034524292c42",
     "origin": "new"
   },
   "ops/browser.Dockerfile": {
@@ -84,7 +84,7 @@
     "origin": "new"
   },
   "ops/check.sh": {
-    "sha256": "dd60ff4b6759bf08ae694ce8fb4fe79316a779da066bec7fdb233c7909984963",
+    "sha256": "5dfec1c061b9d7ee4d459dca2bd8578f3e71abd22fe821dfc290ae5584bd1097",
     "origin": "modified"
   },
   "ops/check_cold.py": {
@@ -248,7 +248,7 @@
     "origin": "new"
   },
   "ops/test_acceleration.py": {
-    "sha256": "c0bd345d63eb4b6b9a0f296463b916fbab10056e0dd8df2d23a2aa9f2e725343",
+    "sha256": "21b4c3c4864c77c81c8fb78d13cb5edeb7107af0047e1bb5bdabc13dfd3fe485",
     "origin": "new"
   },
   "ops/test_adoption_review.py": {

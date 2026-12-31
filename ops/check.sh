@@ -35,19 +35,17 @@ stage docs python3 -B platform/tools/verify-docs.py
     stage inventory node tools/audit.mjs --strict --scope=personal || status=$?
   fi
   if [ "$status" = 0 ]; then
-    # Operations use the completed package read-only, in their own process.
-    (
-      cd ..
-      if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_OS:-}" = Linux ]; then
-        if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
+    # Only tool preparation overlaps load. The operations suite checks
+    # continuous clock coverage and runs once after the parallel workers exit.
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_OS:-}" = Linux ]; then
+      if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
+        (
+          cd ..
           export GOBIN="$RUNNER_TEMP/age-tools" GOSUMDB=sum.golang.org
           stage age go install filippo.io/age/cmd/{age,age-keygen}@v1.2.1
-          export PATH="$GOBIN:$PATH"
-        fi
-        command -v age >/dev/null && command -v age-keygen >/dev/null || exit 1
+        ) & age_build=$!
       fi
-      stage operations python3 -B -m unittest discover -s ops -p 'test_*.py'
-    ) & operations=$!
+    fi
     LANTERN_TEST_PREBUILT_SHA256=$(python3 -c 'import hashlib; print(hashlib.sha256(open("lantern","rb").read()).hexdigest())')
     export LANTERN_TEST_PREBUILT_SHA256
   fi
@@ -63,9 +61,17 @@ stage docs python3 -B platform/tools/verify-docs.py
     wait "$e2e" || status=$?
     wait "$backup" || status=$?
   fi
-  if [ -n "${operations:-}" ]; then wait "$operations" || status=$?; fi
+  if [ -n "${age_build:-}" ]; then
+    wait "$age_build" || status=$?
+    export PATH="$RUNNER_TEMP/age-tools:$PATH"
+  fi
   wait "$vet" || status=$?
   wait "$race" || status=$?
-  exit "$status"
+  if [ "$status" != 0 ]; then exit "$status"; fi
+  cd ..
+  if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_OS:-}" = Linux ]; then
+    command -v age >/dev/null && command -v age-keygen >/dev/null || exit 1
+  fi
+  stage operations python3 -B -m unittest discover -s ops -p 'test_*.py'
 )
 stage delivery python3 -B ops/gate.py review-build

@@ -110,9 +110,11 @@ class ParallelGates(TestCase):
             with self.subTest(failed=failed):
                 self.assertEqual(result.returncode, 37, result.stderr)
                 self.assertNotIn("==> delivery", result.stdout)
-                # Offline unit tests can overlap independent stages, never a failed package build.
-                self.assertEqual("==> operations" in result.stdout,
-                                 failed not in ("modules", "frontend", "inventory"))
+                self.assertEqual("==> operations" in result.stdout, failed == "operations")
+                if failed == "operations":
+                    for stage in ("race", "vet", "browser-e2e", "no-backup"):
+                        self.assertLess(result.stdout.index("DONE " + stage + " "),
+                                        result.stdout.index("==> operations"))
 
     def test_proof_failure_blocks_promotion_even_if_other_reads_pass(self):
         barrier = Barrier(3, timeout=5)

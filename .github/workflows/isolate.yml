@@ -15,7 +15,8 @@ jobs:
       github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
       github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
       github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
-      github.event.created && !github.event.forced &&
+      github.event.before == '87fe383046cacbe56f7319d84c141d4cbbb8289f' &&
+      !github.event.created && !github.event.forced &&
       !github.event.deleted && github.run_attempt == '1'
     timeout-minutes: 7
     strategy:
@@ -63,7 +64,8 @@ jobs:
       github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
       github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
       github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
-      github.event.created && !github.event.forced &&
+      github.event.before == '87fe383046cacbe56f7319d84c141d4cbbb8289f' &&
+      !github.event.created && !github.event.forced &&
       !github.event.deleted && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -113,7 +115,8 @@ jobs:
       github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
       github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
       github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
-      github.event.created && !github.event.forced &&
+      github.event.before == '87fe383046cacbe56f7319d84c141d4cbbb8289f' &&
+      !github.event.created && !github.event.forced &&
       !github.event.deleted && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
