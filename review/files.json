@@ -160,8 +160,8 @@
     "origin": "new"
   },
   "ops/native.sh": {
-    "sha256": "c6e3026b4f028717fc04e32d24f8b4a367ee8f747334812a4d15e507fcaeac94",
-    "origin": "new"
+    "sha256": "3c633a354107070756336f3abad77b39c7c8ca215b41819f08e959cc98161c48",
+    "origin": "modified"
   },
   "ops/original.py": {
     "sha256": "ac95b86bcf15153ee00333494a4b08f17443870fd5173d302043e15aa328a3e4",
