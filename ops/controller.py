@@ -476,10 +476,13 @@ def _apply(
             )
     if adopt or v != old["version"]:
         previous = target if adopt else old["image"]
-        host.preflight(previous, target)
+        if adopt and original.disabled(host):
+            host.preflight(previous, target, adopt=True)
+        else:
+            host.preflight(previous, target)
         host.healthy(previous)
         if original.disabled(host):
-            baseline = original.prepare(gh, host, state, action, meta, adopt)
+            baseline = original.prepare(gh, host, state, action, meta, adopt, save)
         try:
             status = host.market(
                 store_meta, package, "verify" if key in seen else "preflight"
@@ -591,8 +594,7 @@ def _apply(
             )
     # Never manufacture a checkpoint or accept one as a volume witness.
     if original.disabled(host):
-        proof = original.verify_active(host, state)
-        state["volume_check"] = {"receipt": key, "proof": proof}
+        original.verify_active(host, state, save)
     else:
         host.evidence(_current_point(state)["backup_sha256"])
     host.healthy(target)
@@ -636,6 +638,9 @@ def _apply(
             phase("settled")
             return "store reconciled"
         require(status == "absent", "ambiguous retry")
+    if original.disabled(host):
+        # A store retry or slow provider check must not reuse a stale witness.
+        original.verify_active(host, state, save)
     phase("publishing", upload_attempt=state.get("upload_attempt", 0) + 1)
     require(
         host.market(store_meta, package, "publish") == "verified", "market not verified"
@@ -659,7 +664,7 @@ def verify_local_release(row):
     version(row["version"])
 
 
-def check_recovery_input(host, state, op):
+def check_recovery_input(host, state, op, save=None):
     # Also called by the CLI before consuming approval or changing the saved phase.
     original.persisted(host, state)
     if original.disabled(host):
@@ -667,7 +672,14 @@ def check_recovery_input(host, state, op):
             op in ("retry-store", "ack-withdrawal", "skip-unpromoted"),
             "no restore or rollback on original volumes",
         )
-        original.verify_active(host, state)
+        # A reviewed operation is bound to the prior state hash. Save only
+        # an isolation decision here, never silently rebind the review.
+        try:
+            original.verify_active(host, state)
+        except original.Conflict:
+            if save is not None:
+                original.quarantine(host, state, save)
+            raise
     if op == "ack-withdrawal":
         require(
             state.get("phase") in ("verifying", "publishing"),
@@ -773,7 +785,7 @@ def accept_review(path, state, operation, save, now=None, host=None):
 
 def recover(gh, host, state, save, op):
     current = state["phase"]
-    check_recovery_input(host, state, op)
+    check_recovery_input(host, state, op, save)
     if op == "bind-first-point":
         approval = state.get("last_review", {})
         ref = approval.get("point_sha256")
@@ -1077,7 +1089,7 @@ def main():
             original.hold_interrupted(host, load_state())
         if args.recover:
             state = load_state()
-            check_recovery_input(host, state, args.recover)
+            check_recovery_input(host, state, args.recover, save)
         if not local_only:
             gh = Github()
             require(

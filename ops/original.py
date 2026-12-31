@@ -96,18 +96,46 @@ def hold_interrupted(host, state):
         raise Refuse("interrupted forward switch; operator inspection required")
 
 
+class Conflict(Refuse):
+    """A readable installed head contradicts its accepted decision history."""
+
+
+def inspect(host, image, *, live, floor):
+    # Request the exact saved position as part of the same verified journal
+    # traversal as the head. An increasing counter alone cannot prove lineage.
+    if floor is None:
+        return check_proof(host.original(image, live=live))
+    raw = host.original(image, live=live, anchor=floor["Sequence"])
+    if not isinstance(raw, dict):
+        raise Conflict("invalid original volume response")
+    row = dict(raw)
+    known = row.pop("Anchor", None)
+    try:
+        current = check_proof(row)
+    except Refuse as err:
+        raise Conflict("invalid original volume witness") from err
+    expected = {"Sequence": floor["Sequence"], "Hash": floor["Commit"]}
+    if (
+        canonical(known) != canonical(expected)
+        or current["Install"] != floor["Install"]
+        or current["Sequence"] < floor["Sequence"]
+        or current["Sequence"] == floor["Sequence"]
+        and current != floor
+        or current["Sequence"] > floor["Sequence"]
+        and current["Commit"] == floor["Commit"]
+    ):
+        raise Conflict("installation or witnessed decision history changed")
+    return current
+
+
 def check_images(host, images, *, live, floor=None, exact=None):
     """The two binaries must independently read the same original commit."""
     require(disabled(host), "wrong host policy")
     result = None
     for image in dict.fromkeys(images):
-        current = check_proof(host.original(image, live=live))
-        if floor is not None:
-            require(
-                current["Install"] == floor["Install"]
-                and (current["Sequence"] > floor["Sequence"] or current == floor),
-                "installation, sequence or commit changed",
-            )
+        current = inspect(
+            host, image, live=live, floor=floor if floor is not None else exact
+        )
         require(result is None or result == current, "original volume readers disagree")
         require(exact is None or exact == current, "unexpected write during isolation")
         result = current
@@ -115,30 +143,50 @@ def check_images(host, images, *, live, floor=None, exact=None):
     return result
 
 
-def verify_active(host, state):
+def quarantine(host, state, save):
+    # Do not replace the last good witness with a contradictory observation.
+    state["phase"] = "isolated"
+    try:
+        host.isolate()
+    finally:
+        save(state)
+
+
+def verify_active(host, state, save=None):
     bound = persisted(host, state)
-    image = state["active"]["image"]
-    return check_images(host, [image], live=True, floor=bound)
+    active = state["active"]
+    try:
+        proof = check_images(host, [active["image"]], live=True, floor=bound)
+    except Conflict:
+        if save is not None:
+            quarantine(host, state, save)
+        raise
+    if save is not None and proof != bound:
+        state["volume_check"] = {"receipt": active["receipt"], "proof": proof}
+        save(state)
+    return proof
 
 
-def prepare(gh, host, state, action, meta, adopt):
+def prepare(gh, host, state, action, meta, adopt, save):
     policy(meta)
-    floor = persisted(host, state)
-    previous = action if adopt else state["active"]
-    if not adopt:
-        # Reverify even when advancing from a reviewed store withdrawal.
-        bundle = gh.fetch(previous["release"])
-        gh.verify(*bundle)
-        policy(bundle[0])
-        require(
-            sha(bundle[-1]) == previous["receipt"]
-            and bundle[0]["images"]["amd64"] == previous["image"]
-            and bundle[0]["version"] == previous["version"] == meta["previous"],
-            "unverified direct predecessor",
-        )
-    return check_images(
-        host, [previous["image"], action["image"]], live=True, floor=floor
+    persisted(host, state)
+    if adopt:
+        return check_images(host, [action["image"]], live=True)
+    previous = state["active"]
+    # Reverify even when advancing from a reviewed store withdrawal.
+    bundle = gh.fetch(previous["release"])
+    gh.verify(*bundle)
+    policy(bundle[0])
+    require(
+        sha(bundle[-1]) == previous["receipt"]
+        and bundle[0]["images"]["amd64"] == previous["image"]
+        and bundle[0]["version"] == previous["version"] == meta["previous"],
+        "unverified direct predecessor",
     )
+    baseline = verify_active(host, state, save)
+    # A candidate-only failure never takes a healthy incumbent offline.
+    check_images(host, [action["image"]], live=True, exact=baseline)
+    return baseline
 
 
 def activate(host, state, phase, action, binding, baseline, adopt):
@@ -175,7 +223,15 @@ def activate(host, state, phase, action, binding, baseline, adopt):
         phase("opening", active=action, prior=previous, volume_check=witness)
         host.reopen()
         host.business(target)
-        phase("healthy", pending=None, switch_check=None)
+        # Opening can admit legitimate new commits. Verify their ancestry
+        # before leaving this guarded block or discarding the pending switch.
+        proof = verify_active(host, state)
+        phase(
+            "healthy",
+            pending=None,
+            switch_check=None,
+            volume_check={"receipt": key, "proof": proof},
+        )
     except Exception:
         # An interrupted writer is never replaced or reset by this policy.
         try:

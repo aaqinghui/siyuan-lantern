@@ -8,7 +8,7 @@ import hashlib
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_evidence import Trace, clock, volumes
+from measure_evidence import Trace, clock, finish_clock, observe_clock, stable_clock, volumes
 
 
 def uid():
@@ -146,14 +146,7 @@ def monitor():
     while not end.is_set():
         try:
             current = clock()
-            skew = (current["utc_ms"] - trace.start["utc_ms"]) - (
-                current["monotonic_ms"] - trace.start["monotonic_ms"]
-            )
-            clock_stats["max_wall_skew_ms"] = max(
-                clock_stats["max_wall_skew_ms"], abs(skew)
-            )
-            if current["utc_ms"] < previous["utc_ms"]:
-                clock_stats["backward_samples"] += 1
+            observe_clock(clock_stats, trace.start, previous, current)
             previous = current
             st = (proc / "status").read_text()
             m = [
@@ -702,10 +695,11 @@ finally:
             offline["inspect_error"] = True
         capture("stopped")
     commits = points[-1]["commits"] if points else {}
+    finish_clock(clock_stats, trace.start)
     success = bool(
         success
         and events
-        and not clock_stats.get("sampling_interrupted")
+        and stable_clock(clock_stats)
         and offline["inspect"]
         and not offline.get("oom_killed")
         and commits.get("consistent")
@@ -714,7 +708,7 @@ finally:
         and not commits.get("guard", {}).get("pending")
     )
     if not success and failure is None:
-        failure = {"phase": phase, "category": "offline-or-monitor-failed"}
+        failure = {"phase": phase, "category": "offline-or-monitor-failed" if stable_clock(clock_stats) else "unstable-or-incomplete-clock"}
     summary = dict(
         checkpoint_restart_revoke=bool(success and profile == "candidate" and not cold),
         attachment_bytes=len(payload)

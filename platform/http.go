@@ -509,9 +509,16 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.maintenance.Lock()
 		ok := !e.maintenance.Checking && e.maintenance.Error == "" && v.S.Auth.Login != ""
 		e.maintenance.Unlock()
-		if !ok {
+		if !ok || !e.readyForSwitch(v) {
 			neutral(w, 503)
 			return
+		}
+		if e.NoBackup {
+			admission := "open"
+			if e.maintenanceClosed() {
+				admission = "closed"
+			}
+			w.Header().Set("X-Lantern-Admission", admission)
 		}
 		w.Header().Set("X-Lantern-Contract", publicationContract)
 		w.Header().Set("X-Lantern-Backup-Mode", e.mode())

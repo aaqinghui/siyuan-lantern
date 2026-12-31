@@ -158,11 +158,17 @@ func (c Config) maintenanceClosed() bool {
 
 // Only authenticated release tooling uses this machine-readable witness.
 // It is deliberately insufficient to reconstruct a database or roll data back.
+type DecisionWitness struct {
+	Sequence int64
+	Hash     string
+}
+
 type VolumeProof struct {
 	Policy, ABI, Contract, Install, Commit string
 	Format                                 int
 	Sequence                               int64
 	Claimed                                bool
+	Anchor                                 *DecisionWitness `json:"Anchor,omitempty"`
 }
 
 func readOnlyDB(path string, live bool) (*sql.DB, error) {
@@ -230,6 +236,17 @@ func exactSchema(db *sql.DB, ddl string) bool {
 }
 
 func verifyVolumes(cfg Config, live bool) (*VolumeProof, error) {
+	return verifyVolumesAt(cfg, live, 0)
+}
+
+func verifyVolumesAt(cfg Config, live bool, expected int64) (*VolumeProof, error) {
+	if expected < 0 {
+		return nil, storageMismatch
+	}
+	var anchor *DecisionWitness
+	if expected > 0 {
+		anchor = &DecisionWitness{Sequence: expected}
+	}
 	if !cfg.NoBackup || cfg.validateStorage(false) != nil {
 		return nil, storageMismatch
 	}
@@ -275,7 +292,7 @@ func verifyVolumes(cfg Config, live bool) (*VolumeProof, error) {
 	var s State
 	e := Engine{Config: cfg, guard: guard}
 	if db.QueryRow("SELECT data FROM current WHERE seq=? AND stamp=? AND NOT EXISTS(SELECT 1 FROM pending) AND (SELECT count(*) FROM current)=1", seq, stamp).Scan(&raw) != nil ||
-		json.Unmarshal(raw, &s) != nil || s.valid() != nil || s.Seq != seq || s.Commit != stamp || cfg.matchInstallation(&s) != nil || e.checkJournal(&s) != nil || !e.proven(seq, stamp, sum(raw)) || digest(&s) != sum(raw) {
+		json.Unmarshal(raw, &s) != nil || s.valid() != nil || pendingWithdrawal(&s) || s.Seq != seq || s.Commit != stamp || cfg.matchInstallation(&s) != nil || e.checkJournalAt(&s, anchor) != nil || !e.proven(seq, stamp, sum(raw)) || digest(&s) != sum(raw) {
 		return nil, locked
 	}
 	base, err := canonical(cfg.Base)
@@ -297,10 +314,15 @@ func verifyVolumes(cfg Config, live bool) (*VolumeProof, error) {
 	if guard.QueryRow(q, clean).Scan(&seq2, &stamp2, &floor2) != nil || seq2 != seq || stamp2 != stamp || floor2 != floor {
 		return nil, locked
 	}
-	return &VolumeProof{cfg.mode(), storageABI, publicationContract, sum([]byte(s.Install)), sum(raw), s.Version, seq, s.Auth.Login != ""}, nil
+	// Report a shorter authenticated head with an empty requested hash.
+	// The controller must distinguish a rewind from an unavailable verifier.
+	if anchor != nil && expected <= seq && !hashRE.MatchString(anchor.Hash) {
+		return nil, locked
+	}
+	return &VolumeProof{cfg.mode(), storageABI, publicationContract, sum([]byte(s.Install)), sum(raw), s.Version, seq, s.Auth.Login != "", anchor}, nil
 }
-func printVolumeProof(cfg Config, live bool) error {
-	p, x := verifyVolumes(cfg, live)
+func printVolumeProof(cfg Config, live bool, expected int64) error {
+	p, x := verifyVolumesAt(cfg, live, expected)
 	if x != nil {
 		return x
 	}

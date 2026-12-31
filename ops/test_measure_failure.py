@@ -13,10 +13,38 @@ import sys
 import tempfile
 from unittest import TestCase
 from unittest.mock import patch
-from measure_evidence import status, volumes
+from measure_evidence import status, volumes, observe_clock, stable_clock
 
 
 class FailureEvidence(TestCase):
+    def test_clock_sample_rejects_rewinds_skew_and_gaps(self):
+        def readings(*rows):
+            stats = {}
+            start = previous = {"utc_ms": 10000, "monotonic_ms": 400}
+            for wall, mono in rows:
+                current = {"utc_ms": wall, "monotonic_ms": mono}
+                observe_clock(stats, start, previous, current)
+                previous = current
+            return stats
+
+        self.assertTrue(stable_clock(readings((10001, 401), (10002, 402))))
+        for data in (
+            None,
+            {},
+            readings((10001, 401)),
+            readings((10050, 450), (10049, 451)),
+            readings((10050, 450), (10153, 451)),
+            readings((10020, 420), (10020, 419)),
+            {"samples": 2, "max_wall_skew_ms": 102, "backward_samples": 1},
+            {
+                "samples": 99,
+                "max_wall_skew_ms": 0,
+                "backward_samples": 0,
+                "sampling_interrupted": True,
+            },
+        ):
+            self.assertFalse(stable_clock(data))
+
     def test_codes_are_distinct_and_redacted(self):
         payload = json.dumps(
             {

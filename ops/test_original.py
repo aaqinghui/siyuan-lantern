@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import copy
+from http.client import HTTPMessage
 import json
 import os
 import sys
@@ -65,9 +66,21 @@ class OriginalMachine(Machine):
         self.broken.update({"evidence", "drill", "checkpoint", "start-" + OLD})
         self.answer = lambda image, live: witness()
 
-    def original(self, image, *, live):
+        self.history = {2: "2" * 64, 3: "7" * 64}
+        self.anchors = []
+
+    def preflight(self, old, new, *, adopt=False):
+        self.event("adopt-preflight" if adopt else "preflight")
+
+    def original(self, image, *, live, anchor=None):
         self.event(("live-" if live else "stopped-") + image)
-        return self.answer(image, live)
+        row = dict(self.answer(image, live))
+        if anchor is not None:
+            self.anchors.append(anchor)
+            row.setdefault(
+                "Anchor", {"Sequence": anchor, "Hash": self.history.get(anchor, "")}
+            )
+        return row
 
 
 class ForwardOnly(unittest.TestCase):
@@ -119,6 +132,7 @@ class ForwardOnly(unittest.TestCase):
         self.poll()
         self.assertEqual(self.host.store.calls, 1)
         self.assertEqual(self.state["phase"], "settled")
+        self.assertIn("adopt-preflight", self.host.calls)
         self.assertEqual(self.state["backup_mode"], "disabled")
         self.assertFalse(
             any(v.startswith(("stop-", "start-", "isolate")) for v in self.host.calls)
@@ -181,6 +195,7 @@ class ForwardOnly(unittest.TestCase):
             [s["phase"] for s in self.saved],
             [
                 "verifying",
+                "verifying",  # persist the advanced, proven witness before market I/O
                 "settled",
                 "switching",
                 "volumes-verified",
@@ -210,6 +225,96 @@ class ForwardOnly(unittest.TestCase):
         self.poll()
         self.assertEqual(self.host.store.calls, 1)
         self.assertNotIn("checkpoint", calls)
+
+    def test_fork_on_reopen_or_before_publish_is_durably_isolated(self):
+        for failure in (
+            "same",
+            "higher",
+            "identity",
+            "rewind",
+            "missing",
+            "wrong_position",
+            "bool",
+            "malformed",
+            "before_upload",
+        ):
+            with self.subTest(failure=failure):
+                self.setUp()
+                reads = []
+
+                def answer(image, live):
+                    if "reopen" not in self.host.calls:
+                        return witness()
+                    reads.append(image)
+                    if failure == "before_upload" and len(reads) < 3:
+                        return witness()
+                    if failure in ("same", "before_upload"):
+                        return witness(Commit="a" * 64)
+                    if failure == "identity":
+                        return witness(Install="1" * 64)
+                    if failure == "rewind":
+                        return witness(Sequence=1)
+                    if failure == "malformed":
+                        return witness(Claimed=False)
+                    return witness(
+                        Sequence=3,
+                        Commit="7" * 64,
+                        Anchor={
+                            "higher": {"Sequence": 2, "Hash": "0" * 64},
+                            "missing": None,
+                            "bool": {"Sequence": True, "Hash": "2" * 64},
+                            "wrong_position": {"Sequence": 1, "Hash": "2" * 64},
+                        }[failure],
+                    )
+
+                self.host.answer = answer
+                with self.assertRaises(Refuse):
+                    self.poll()
+                self.assertEqual(self.host.calls[-1], "isolate")
+                self.assertEqual(self.host.store.calls, 0)
+                self.assertEqual(self.saved[-1]["phase"], "isolated")
+                self.assertEqual(self.saved[-1]["volume_check"]["proof"], witness())
+                self.state = json.loads(canonical(self.saved[-1]))
+                self.host.answer = lambda *_: witness()
+                before = self.api.checks
+                with self.assertRaises(Refuse):
+                    self.poll()
+                self.assertEqual(self.api.checks, before)
+                self.assertEqual(self.host.store.calls, 0)
+                self.assertNotIn("store-publish", self.host.calls)
+                self.assertEqual(self.state["phase"], "isolated")
+
+    def test_later_verified_business_writes_advance_the_floor(self):
+        self.host.answer = lambda *_: (
+            witness(Sequence=3, Commit="7" * 64)
+            if "reopen" in self.host.calls
+            else witness()
+        )
+        self.poll()
+        self.assertEqual(
+            self.state["volume_check"]["proof"], witness(Sequence=3, Commit="7" * 64)
+        )
+        self.assertIn(2, self.host.anchors)
+        self.assertIn(3, self.host.anchors)
+        self.assertEqual(self.host.store.calls, 1)
+        self.state = copy.deepcopy(self.saved[-1])
+        self.host.history[3] = "d" * 64
+        self.host.answer = lambda *_: witness(Sequence=5, Commit="9" * 64)
+        with self.assertRaises(Refuse):
+            self.poll()
+        self.assertEqual(self.state["phase"], "isolated")
+        self.assertEqual(self.host.calls[-1], "isolate")
+        self.assertEqual(self.host.store.calls, 1)
+
+    def test_contradiction_during_regular_poll_persists_even_if_proxy_fails(self):
+        self.host.answer = lambda *_: witness(Commit="e" * 64)
+        self.host.broken.add("isolate")
+        with self.assertRaises(Refuse):
+            self.poll()
+        self.assertEqual(self.saved[-1]["phase"], "isolated")
+        self.assertNotIn("store-verify", self.host.calls)
+        self.assertNotIn("stop-" + OLD, self.host.calls)
+        self.assertEqual(self.host.store.calls, 0)
 
     def test_unknown_writes_or_start_failure_stay_isolated(self):
         for failure in (
@@ -450,6 +555,129 @@ class RuntimePolicy(unittest.TestCase):
                 with self.assertRaises(Refuse):
                     self.host.prepare_first(IMAGE)
                 self.assertEqual(call.call_count, 1)
+
+    def test_adoption_credits_no_writer_before_or_after_pull(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "platform.db").touch()
+            (root / "journal.db").touch()
+            self.host.assert_running = Mock(return_value=55)
+            self.host.volume_paths = Mock(return_value=(root,))
+            self.host.image = Mock()
+            self.host.rollback_capable = Mock()
+            with (
+                patch.multiple(adapter, DATA=root, GUARD=root),
+                patch(
+                    "host.shutil.disk_usage", return_value=Mock(free=4096 * adapter.MIB)
+                ),
+            ):
+                for adopt, old, want in [
+                    (True, IMAGE, None),
+                    (False, IMAGE, None),
+                    (False, OLD, 55),
+                ]:
+                    with self.subTest(adopt=adopt, old=old):
+                        with (
+                            patch("host.local", return_value=b"1") as local,
+                            patch("host.check_memory") as memory,
+                        ):
+                            self.host.preflight(old, IMAGE, adopt=adopt)
+                            self.assertEqual(
+                                [c.args for c in memory.call_args_list],
+                                [(want,), (want,)],
+                            )
+                            self.assertEqual(
+                                sum("pull" in c.args[0] for c in local.call_args_list),
+                                1,
+                            )
+                for capacities in ((415,), (416, 415), (416, 416)):
+                    attempts = []
+
+                    def sample(pid):
+                        self.assertIsNone(pid)
+                        n = capacities[len(attempts)]
+                        attempts.append(n)
+                        if not adapter.memory_headroom(n * adapter.MIB, None)[1]:
+                            raise Refuse("insufficient memory headroom")
+
+                    with (
+                        patch("host.local", return_value=b"1") as local,
+                        patch("host.check_memory", side_effect=sample),
+                    ):
+                        if min(capacities) < 416:
+                            with self.assertRaises(Refuse):
+                                self.host.preflight(IMAGE, IMAGE, adopt=True)
+                        else:
+                            self.host.preflight(IMAGE, IMAGE, adopt=True)
+                        self.assertEqual(tuple(attempts), capacities)
+                        self.assertEqual(
+                            sum("pull" in c.args[0] for c in local.call_args_list),
+                            int(len(capacities) == 2),
+                        )
+
+    def test_stop_requires_a_fresh_drained_response_under_the_gate(self):
+        with tempfile.TemporaryDirectory() as root:
+            marker = Path(root) / "maintenance"
+            self.host.compose = Mock(return_value=b"")
+            self.host.assert_running = Mock()
+            with patch("host.GATE", marker), patch.object(self.host, "get") as get:
+                with self.assertRaises(Refuse):
+                    self.host.stop(IMAGE)
+                marker.write_bytes(b"maintenance")
+                get.return_value = b"not drained"
+                with self.assertRaises(Refuse):
+                    self.host.stop(IMAGE)
+                self.host.compose.assert_not_called()
+                get.return_value = b"ready"
+                self.host.stop(IMAGE)
+                self.assertIn("stop", self.host.compose.call_args_list[0].args)
+                get.assert_called_with("readyz", admission="closed")
+
+    def test_admission_header_and_marker_are_both_required_at_stop(self):
+        self.host.assert_running = Mock(return_value=77)
+        self.host.compose = Mock(return_value=b"")
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d) / "maintenance"
+            marker.write_bytes(b"maintenance")
+            with patch("host.GATE", marker):
+                for admissions in (
+                    [],
+                    ["open"],
+                    ["closed", "open"],
+                    ["closed", "closed"],
+                ):
+                    headers = HTTPMessage()
+                    for value in admissions:
+                        headers.add_header("X-Lantern-Admission", value)
+                    headers.add_header("X-Lantern-Backup-Mode", "disabled")
+                    headers.add_header("X-Lantern-Contract", CONTRACT)
+                    headers.add_header("Cache-Control", "no-store")
+                    with patch.object(self.host.opener, "open") as opening:
+                        r = opening.return_value.__enter__.return_value
+                        r.status = 200
+                        r.headers = headers
+                        r.read.return_value = b"ready"
+                        with self.assertRaises(Refuse):
+                            self.host.stop(IMAGE)
+                with patch.object(
+                    self.host,
+                    "get",
+                    side_effect=lambda *a, **k: marker.unlink() or b"ready",
+                ):
+                    with self.assertRaises(Refuse):
+                        self.host.stop(IMAGE)
+                self.host.compose.assert_not_called()
+
+    def test_original_uses_an_exact_readonly_decision_position(self):
+        with patch("host.local", return_value=canonical(witness())) as call:
+            self.host.original(IMAGE, live=True, anchor=17)
+            self.assertEqual(
+                call.call_args.args[0][-3:], ["-verify-live", "-witness-sequence", "17"]
+            )
+            for invalid in (False, 0, -1, 1 << 63, "17"):
+                with self.assertRaises(Refuse):
+                    self.host.original(IMAGE, live=False, anchor=invalid)
+            self.assertEqual(call.call_count, 1)
 
     def test_nonroot_gateway_can_read_only_the_plain_marker(self):
         with tempfile.TemporaryDirectory() as root:

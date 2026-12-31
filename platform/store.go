@@ -24,6 +24,7 @@ type Config struct {
 type Barrier struct {
 	Kind, Target, Source, Actor, Operation string
 	At                                     int64
+	admitted                               bool // set only by stop, never by a pending publish
 }
 type View struct {
 	S                   *State
@@ -113,7 +114,7 @@ func (e *Engine) allow(v View, until int64) bool {
 	e.gate.Lock()
 	defer e.gate.Unlock()
 	t := e.nowLocked()
-	if e.failed || e.closed || until != 0 && t >= until {
+	if e.failed || e.closed || e.maintenanceClosed() || until != 0 && t >= until {
 		return false
 	}
 	if v.Ticket == e.ticket {
@@ -161,13 +162,16 @@ func (e *Engine) stop(b Barrier, check func(*State, int64) error) (string, error
 	e.gate.Lock()
 	defer e.gate.Unlock()
 	t := e.nowLocked()
-	if e.closed || e.failed {
+	// Admission and readiness share this lock. Once the gate is visible,
+	// reject before installing a barrier. Already admitted restrictions drain.
+	if e.closed || e.failed || e.maintenanceClosed() {
 		return "", locked
 	}
 	if err := check(e.logical, t); err != nil {
 		return "", err
 	}
 	b.At = t
+	b.admitted = true
 	k := id()
 	e.stops[k] = b
 	e.ticket++
@@ -182,6 +186,7 @@ func (e *Engine) fail() error { e.gate.Lock(); e.failed = true; e.gate.Unlock();
 
 type Change struct {
 	Actor, Op, Action, Target, Stop string
+	finishWithdrawal                bool
 	Apply                           func(*State, int64) error
 	Final                           func(*State, int64, map[string]Barrier) error
 }
@@ -194,12 +199,22 @@ type decision struct {
 func (e *Engine) write(c Change) error {
 	e.writer.Lock()
 	defer e.writer.Unlock()
-	if e.maintenanceClosed() {
-		return locked
-	}
 	v, t, err := e.read()
 	if err != nil {
 		return err
+	}
+	if c.Stop != "" {
+		// Only the original in-memory admission may finish across the gate.
+		// The normal permission, version and final checks still run below.
+		b, ok := v.Stops[c.Stop]
+		if !ok || !b.admitted || b.Operation != "" && b.Operation != c.Op {
+			return locked
+		}
+	} else if e.maintenanceClosed() {
+		o := v.S.Ops[key(c.Actor, c.Op)]
+		if !c.finishWithdrawal || c.Action != "verify" || o == nil || o.Action != "withdraw" || o.State != "checking" {
+			return locked
+		}
 	}
 	s := copyState(v.S)
 	if err = c.Apply(s, t); err != nil {
@@ -476,20 +491,74 @@ func (e *Engine) release() {
 		f.Close()
 	}
 }
+
+// Withdrawal has a durable second step. Between the removal and verification
+// commits the page is already hidden, but the installation is not drained.
+func pendingWithdrawal(s *State) bool {
+	for _, o := range s.Ops {
+		if o != nil && o.Action == "withdraw" && o.State == "checking" {
+			return true
+		}
+	}
+	return false
+}
+
+// Called only with writer held. Do not hold gate across disk reads: an
+// authorized restriction must never queue behind a database operation.
+func (e *Engine) settledOnDisk(s *State) bool {
+	var marker, current int
+	return e.guard.QueryRow("SELECT count(*) FROM marker WHERE seq=? AND stamp=? AND clean=0 AND pending IS NULL AND stage='ready'", s.Seq, s.Commit).Scan(&marker) == nil && marker == 1 &&
+		e.db.QueryRow("SELECT count(*) FROM current WHERE seq=? AND stamp=? AND NOT EXISTS(SELECT 1 FROM pending)", s.Seq, s.Commit).Scan(&current) == nil && current == 1
+}
+
+func (e *Engine) readyForSwitch(view View) bool {
+	if !e.writer.TryLock() {
+		return false
+	}
+	defer e.writer.Unlock()
+	if pendingWithdrawal(view.S) || !e.settledOnDisk(view.S) {
+		return false
+	}
+	e.gate.Lock()
+	defer e.gate.Unlock()
+	return !e.closed && !e.failed && e.head == view.S && e.logical == e.head && len(e.stops) == 0
+}
+
 func (e *Engine) close() error {
 	e.maintenance.job.Lock()
 	defer e.maintenance.job.Unlock()
-	e.writer.Lock()
+	// HTTP shutdown drains requests first. A premature switch must not
+	// close a queued restriction out of its writer or clear the dirty flag.
+	if e.NoBackup {
+		if !e.writer.TryLock() {
+			return locked
+		}
+	} else {
+		e.writer.Lock()
+	}
 	defer e.writer.Unlock()
+	settled := e.settledOnDisk(e.head)
 	e.gate.Lock()
 	defer e.gate.Unlock()
-	defer e.release()
-	e.closed = true
-	if e.failed || len(e.stops) > 0 || e.logical != e.head || !e.proven(e.head.Seq, e.head.Commit, digest(e.head)) {
+	if e.NoBackup && !e.failed && (len(e.stops) != 0 || e.logical != e.head || pendingWithdrawal(e.head)) {
 		return locked
 	}
-	_, err := e.guard.Exec("UPDATE marker SET clean=1,floor=? WHERE stage='ready' AND pending IS NULL", e.lower)
-	return err
+	defer e.release()
+	e.closed = true
+	if e.NoBackup {
+		e.nowLocked()
+	}
+	if !settled || e.failed || len(e.stops) > 0 || e.logical != e.head || !e.proven(e.head.Seq, e.head.Commit, digest(e.head)) {
+		return locked
+	}
+	result, err := e.guard.Exec("UPDATE marker SET clean=1,floor=? WHERE stage='ready' AND pending IS NULL AND clean=0 AND seq=? AND stamp=?", e.lower, e.head.Seq, e.head.Commit)
+	if err != nil {
+		return err
+	}
+	if count, x := result.RowsAffected(); x != nil || count != 1 {
+		return locked
+	}
+	return nil
 }
 func privateFile(dir, name string, data []byte) error {
 	f, err := os.CreateTemp(dir, ".stage-")

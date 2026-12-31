@@ -13,6 +13,9 @@ func (e *Engine) registered(b *Bundle) bool {
 	return e.guard.QueryRow("SELECT manifest FROM snapshots WHERE id=? AND seq=? AND stamp=?", b.ID, b.Snapshot.Seq, b.Stamp).Scan(&hash) == nil && same(hash, digest(b))
 }
 func (e *Engine) checkJournal(s *State) error {
+	return e.checkJournalAt(s, nil)
+}
+func (e *Engine) checkJournalAt(s *State, anchor *DecisionWitness) error {
 	rows, err := e.guard.Query("SELECT seq,stamp,data FROM decisions ORDER BY seq")
 	if err != nil {
 		return locked
@@ -29,6 +32,9 @@ func (e *Engine) checkJournal(s *State) error {
 		if rows.Scan(&seq, &stamp, &raw) != nil || json.Unmarshal(raw, &d) != nil || seq != expected || d.Seq != expected || d.Installation != s.Install || d.Previous != previous || d.Commit != stamp || d.At < lower || !hashRE.MatchString(d.Hash) {
 			return locked
 		}
+		if anchor != nil && seq == anchor.Sequence {
+			anchor.Hash = d.Hash
+		}
 		expected++
 		previous = d.Commit
 		lower = d.At
@@ -43,7 +49,7 @@ func (e *Engine) checkJournal(s *State) error {
 // counters cannot exclude an in-memory withdrawal immediately before a crash.
 func inspectEvidence(cfg Config) error {
 	if cfg.NoBackup {
-		return printVolumeProof(cfg, false)
+		return printVolumeProof(cfg, false, 0)
 	}
 	if cfg.validateStorage(false) != nil {
 		return storageMismatch

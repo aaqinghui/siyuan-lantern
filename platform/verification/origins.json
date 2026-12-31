@@ -269,6 +269,9 @@
     "store_test.go": {
       "fromSnapshot": "a7eb013f77d8626b25c235b66891beb846d997b31b85aadbe7b658da5bd869ab"
     },
+    "switch_test.go": {
+      "record": "项目新增的双卷撤权排空、受保护附件和旧会话、历史裁决核验、停机与时钟异常回归，仅在合成资料上执行。"
+    },
     "tools/application-sources.py": {
       "fromSnapshot": "06599179267ea1ee68b911879ce87ecf337db8128b769e1ab3610e6c94fcf003"
     },

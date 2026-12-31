@@ -32,11 +32,11 @@
     "origin": "new"
   },
   "ops/ORIGINAL.md": {
-    "sha256": "a8c83a4cea8553d7678ded4c94302f253feeed6cc843a065856e9365a52954f4",
+    "sha256": "2e740ab35138dee83fc0b7f9cda096098512001a09daaf48278218ed9dd3ca53",
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "2a798776e9438537ae46a335a37d44c6be82425e4c015c9e0c3d76f1574cdacd",
+    "sha256": "32eb16b0e518660005982770e7e8fa84f984952b67eb70e866869372ec429118",
     "origin": "new"
   },
   "ops/RELEASE.md": {
@@ -56,7 +56,7 @@
     "origin": "new"
   },
   "ops/check_metrics.py": {
-    "sha256": "604169c743f9fc556d0e47a72b946c74c0308344bbd6d791f841353a6c5e581b",
+    "sha256": "b7248b2beea21697135bda193dc7e93874c9b51eec390d33528fd6eaa9ed6eb9",
     "origin": "new"
   },
   "ops/compose.no-backup.yaml": {
@@ -72,7 +72,7 @@
     "origin": "new"
   },
   "ops/controller.py": {
-    "sha256": "e664c7900c9b36887b52d5adb054e9fbfe55390075142bcbc8e35d6b8e57643b",
+    "sha256": "643a9079fc68ed49611e43629bae829fa7088f6bf886224191dd9ea161608757",
     "origin": "new"
   },
   "ops/gate.py": {
@@ -96,7 +96,7 @@
     "origin": "new"
   },
   "ops/host.py": {
-    "sha256": "5b89fd65d385f40f865f1bfd70458772cf67f22aca0847453aa796f8424f3bbe",
+    "sha256": "28500e7c0d25cd8a20f9b3ac9a87b27ceac67806224a833008b8e4d62364b034",
     "origin": "new"
   },
   "ops/lantern-oci-store.service": {
@@ -132,11 +132,11 @@
     "origin": "new"
   },
   "ops/measure.py": {
-    "sha256": "6a061d7ec9b2eaf92389f84aaabcc4b655a9890359dbaffa00e647105cba8d4d",
+    "sha256": "4b3b6773c83e8a1eed59a2c046bce3f628de7a06641c778b15821f33a81d6b33",
     "origin": "new"
   },
   "ops/measure_evidence.py": {
-    "sha256": "00b90911283b3da334ad8d3c1340655df6d842ba64c0131a46b130bebf23bda3",
+    "sha256": "1cadfd0b6c43feaa4ad91f53e15a71b61d777111784a6c2975e0e89a4146a216",
     "origin": "new"
   },
   "ops/native.sh": {
@@ -144,7 +144,7 @@
     "origin": "new"
   },
   "ops/original.py": {
-    "sha256": "ebde3ec7aa5ec5e0505fb2231e8ae069d99196d80eff9bdda9f78ca17d79c7ca",
+    "sha256": "1e70ca6fe25e539c6ef0356958746348a97eb5cd2e2f2284f4fcf08c35ef6546",
     "origin": "new"
   },
   "ops/protection_plan.py": {
@@ -180,7 +180,7 @@
     "origin": "new"
   },
   "ops/smoke_original.py": {
-    "sha256": "b311033cc15c23839c7f8f3bee8a1c908ed234cc598ea596e1ff3c8932558c17",
+    "sha256": "8de54a1e5a742f42e5a539c5b09bef02999544bd509cbb17c5d693cb6c8f7750",
     "origin": "new"
   },
   "ops/test_headroom.py": {
@@ -196,7 +196,7 @@
     "origin": "new"
   },
   "ops/test_measure_failure.py": {
-    "sha256": "2fe675698aa2ef8a2eb02ff237450d180f7ad8aea9673ce931a96816e88bd516",
+    "sha256": "96daf6066fa59dbbc7c6784a9ec87d91339f88e92f670ec0dbc27086c337f030",
     "origin": "new"
   },
   "ops/test_observation.py": {
@@ -204,7 +204,7 @@
     "origin": "new"
   },
   "ops/test_original.py": {
-    "sha256": "cbddf74d6da52a9035f707bb6308ea91acd07cc8b305f872c17e2d84aa7be188",
+    "sha256": "4fa26a13a3cc40dc1348cd4819e9d929d8dc5d3c97bc1ea9c6362a382873c541",
     "origin": "new"
   },
   "ops/test_promotion.py": {
@@ -260,7 +260,7 @@
     "origin": "baseline"
   },
   "platform/ACCEPTANCE.md": {
-    "sha256": "b1fb292de42f7548748dff4fe189adfe32bf63c975e8bc65aa93abaac1057295",
+    "sha256": "e00a8c37584b05012f82e1dafe56dfffa7612e10db624301e74d5d277c763890",
     "origin": "modified"
   },
   "platform/Dockerfile": {
@@ -344,7 +344,7 @@
     "origin": "baseline"
   },
   "platform/commands.go": {
-    "sha256": "dacf8d223255c58e752df8bd34bde5f936ffb33a6046bdd1707f18d8450fa8a8",
+    "sha256": "3c24ee18e6b96566da2940602bc97273f4f2186f84c2f712e799509d67264da9",
     "origin": "modified"
   },
   "platform/compose.no-backup.yaml": {
@@ -376,7 +376,7 @@
     "origin": "baseline"
   },
   "platform/evidence.go": {
-    "sha256": "8a92f8e43978575e1aad59a696af48ad69b995dcb9e41fe2c4ee1f1dc2a347ee",
+    "sha256": "4a554922ae3eeb0764b82f88e50a3836ae96af73a139830dab2e93a1db394697",
     "origin": "modified"
   },
   "platform/followup_matrix_test.go": {
@@ -396,7 +396,7 @@
     "origin": "baseline"
   },
   "platform/http.go": {
-    "sha256": "e5a1ce7c6d59f0210b8900234205d04b319b455ade52d33735ed62af99f50b61",
+    "sha256": "484b67dabf999362e054076b05aaab6a785e29fc6656d751e6b5e6c9fa0fcd10",
     "origin": "modified"
   },
   "platform/incremental.go": {
@@ -412,7 +412,7 @@
     "origin": "baseline"
   },
   "platform/lifecycle.go": {
-    "sha256": "48b1b64c00e37eedeb2208f9a928b6558e6e55c33f8de6c65843707eb6cd4b1b",
+    "sha256": "fa0607061a7835d497ddb96996ebdb7081f91869fadfcf4483c1ab40db2bd3cf",
     "origin": "modified"
   },
   "platform/load_test.go": {
@@ -420,7 +420,7 @@
     "origin": "baseline"
   },
   "platform/main.go": {
-    "sha256": "e5d483cc1196426e69a876cf0824b72fd58779c99ade1b4dc5e52ef494cfac35",
+    "sha256": "2e6625772b0bdf452796bcf137b783da5cfffc9d3772df6c82f9658481051fd5",
     "origin": "modified"
   },
   "platform/maintenance_jobs.go": {
@@ -448,8 +448,8 @@
     "origin": "modified"
   },
   "platform/observations.go": {
-    "sha256": "47438525cbe2fd9e4a108953aaf9a002e9f9fdd74e14e43f074f3b2d670367b7",
-    "origin": "baseline"
+    "sha256": "d2b7af9ee084f6f2ca5ca260af7338b04a955cc5a1c5745c3d01441bc05343da",
+    "origin": "modified"
   },
   "platform/package-lock.json": {
     "sha256": "44ed9bdcb8fbe18aab33602fd70116de44f42bfcc2bfb3373b5304219efe4c48",
@@ -584,7 +584,7 @@
     "origin": "baseline"
   },
   "platform/storage_mode.go": {
-    "sha256": "1b2967c79f24ed678bfe47f42a01a52ff7d05f155dbe2fd3e229cf193c330484",
+    "sha256": "8f3ece9398dfc60eb11f6961ac7f9e84fecb36ca96f6699c63e262e65a87e18e",
     "origin": "new"
   },
   "platform/storage_mode_test.go": {
@@ -592,12 +592,16 @@
     "origin": "new"
   },
   "platform/store.go": {
-    "sha256": "6096f5781a16ba88196d93c3ded8551cc7b72df8c4bc9de3d0f6cb39c002b65b",
+    "sha256": "29c7b626d5dd12722d1f3810137110114146def2c894380c6612626349a70c35",
     "origin": "modified"
   },
   "platform/store_test.go": {
     "sha256": "a7eb013f77d8626b25c235b66891beb846d997b31b85aadbe7b658da5bd869ab",
     "origin": "baseline"
+  },
+  "platform/switch_test.go": {
+    "sha256": "e8c822b3b5da89611cd64aa0e42096e351f113120ca03a677705dba7fe1baff4",
+    "origin": "new"
   },
   "platform/tools/application-sources.py": {
     "sha256": "06599179267ea1ee68b911879ce87ecf337db8128b769e1ab3610e6c94fcf003",
@@ -692,7 +696,7 @@
     "origin": "modified"
   },
   "platform/tools/runtime_image.py": {
-    "sha256": "ea72ec32485e58a304ea76215d3b03d4656e0b7350270eecef3ae552dbb21d88",
+    "sha256": "35666f522aaeb21913457de6e858ed74b9d1eeaeb80cdc271fcdfe04ab32402c",
     "origin": "new"
   },
   "platform/tools/seed-fixture.mjs": {
@@ -752,7 +756,7 @@
     "origin": "baseline"
   },
   "platform/verification/origins.json": {
-    "sha256": "ac776260beecd93492ed0246fedfc9b67ac98d59daf466ed16b6d18ce166532e",
+    "sha256": "ce6c84af45a07d7f8c59bff0883ffed434d414e7e58c0d785ee382d14a9c1e30",
     "origin": "modified"
   },
   "platform/verification/runtime.json": {

@@ -33,7 +33,13 @@ func main() {
 	inspect := flag.Bool("inspect", false, "停服后只读检查提交证据，不复开访问")
 	live := flag.Bool("verify-live", false, "仅在原卷只读挂载上核对运行中的无备份安装")
 	stopped := flag.Bool("verify-stopped", false, "仅在原卷只读挂载上核对已停机的无备份安装")
+	witness := flag.Int64("witness-sequence", 0, "只读核验时同时返回指定已见序号的裁决摘要")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "witness-sequence" && (*witness < 1 || !(*live || *stopped)) {
+			log.Fatal("裁决序号仅适用于只读原卷核验")
+		}
+	})
 	cfg := Config{Data: env("DATA_DIR", "var/data"), Guard: env("GUARD_DIR", "var/guard"), Base: env("PUBLIC_URL", "http://127.0.0.1:8844/"), Listen: env("LISTEN", "127.0.0.1:8844"), TLSCert: os.Getenv("TLS_CERT"), TLSKey: os.Getenv("TLS_KEY"), Proxy: os.Getenv("TRUSTED_PROXY")}
 	if err := configureStorage(&cfg); err != nil {
 		log.Fatal(err)
@@ -45,7 +51,7 @@ func main() {
 		if *live && *stopped || *inspect || *init || *refresh || *recover || *bundle != "" || *backupKey != "" || *checkpoint || !cfg.NoBackup {
 			log.Fatal("只读核验参数冲突")
 		}
-		if err := printVolumeProof(cfg, *live); err != nil {
+		if err := printVolumeProof(cfg, *live, *witness); err != nil {
 			log.Fatal("无备份实例核验失败，禁止切换")
 		}
 		return

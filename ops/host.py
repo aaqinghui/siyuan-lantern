@@ -281,7 +281,7 @@ class Host:
             and all(
                 re.search(rb"(?m)^\s*-" + flag + rb"\s", result.stdout)
                 for flag in (
-                    (b"verify-live", b"verify-stopped")
+                    (b"verify-live", b"verify-stopped", b"witness-sequence")
                     if self.no_backup
                     else (b"inspect", b"checkpoint")
                 )
@@ -289,7 +289,11 @@ class Host:
             "rollback image does not implement the maintenance protocol",
         )
 
-    def original(self, image, *, live):
+    def original(self, image, *, live, anchor=None):
+        require(
+            anchor is None or type(anchor) is int and 0 < anchor <= 2**63 - 1,
+            "invalid known decision position",
+        )
         require(
             self.no_backup and re.fullmatch("sha256:" + SHA, image),
             "explicit unbacked image check required",
@@ -330,6 +334,7 @@ class Host:
                     f"type=bind,src={GUARD},dst=/guard,readonly,bind-propagation=rprivate,bind-recursive=readonly",
                     self.registry + "@" + image,
                     "-verify-live" if live else "-verify-stopped",
+                    *(["-witness-sequence", str(anchor)] if anchor is not None else []),
                 ],
                 timeout=120,
             )
@@ -380,8 +385,11 @@ class Host:
                 "unsafe initial volume",
             )
 
-    def preflight(self, current, target):
+    def preflight(self, current, target, *, adopt=False):
         pid = self.assert_running(current)
+        # A live two-volume adoption never stops its writer. The exact
+        # running PID is still checked, but its pages cannot be credited.
+        credit_pid = None if self.no_backup and (adopt or current == target) else pid
         paths = self.volume_paths()
         require(
             (DATA / "platform.db").is_file() and (GUARD / "journal.db").is_file(),
@@ -395,7 +403,7 @@ class Host:
                 "independent backup mount required",
             )
             paths += (ARCHIVE,)
-        check_memory(pid)
+        check_memory(credit_pid)
         used = int(local(["/usr/bin/du", "-sb", str(DATA)]).split()[0])
         for path in (*paths, Path("/var/lib/lantern-update")):
             require(
@@ -415,7 +423,7 @@ class Host:
         # Pulling can wake the registry or consume page cache. Sample again
         # before isolation and reject if the running predecessor changed.
         require(self.assert_running(current) == pid, "predecessor changed during pull")
-        check_memory(pid)
+        check_memory(credit_pid)
 
     def isolate(self):
         require(
@@ -467,6 +475,19 @@ class Host:
         raise Refuse("unrecognized running image")
 
     def stop(self, digest):
+        if self.no_backup:
+            # Check again after the two potentially long read-only inspections.
+            pid = self.assert_running(digest)
+            require(
+                GATE.is_file()
+                and not GATE.is_symlink()
+                and self.get("readyz", admission="closed") == b"ready"
+                and GATE.is_file()
+                and not GATE.is_symlink()
+                and GATE.read_bytes() == b"maintenance"
+                and self.assert_running(digest) == pid,
+                "writer has not drained under the maintenance gate",
+            )
         self.compose(digest, "stop", "--timeout", "300", "lantern")
         require(
             not self.compose(digest, "ps", "--status", "running", "-q", "lantern"),
@@ -599,7 +620,7 @@ class Host:
         )
         self.assert_running(digest)
 
-    def get(self, path, body=None):
+    def get(self, path, body=None, *, admission=None):
         req = Request(
             self.base + path,
             data=body,
@@ -617,6 +638,14 @@ class Host:
             )
             if path == "readyz":
                 mode = res.headers.get("X-Lantern-Backup-Mode")
+                if self.no_backup:
+                    expected = admission or ("closed" if GATE.exists() else "open")
+                    require(
+                        res.headers.get_all("X-Lantern-Admission") == [expected]
+                        and res.headers.get_all("X-Lantern-Backup-Mode")
+                        == ["disabled"],
+                        "writer and gateway disagree on maintenance",
+                    )
                 require(
                     (mode == "disabled")
                     if self.no_backup

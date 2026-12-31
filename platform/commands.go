@@ -701,7 +701,7 @@ func (e *Engine) command(p Principal, r Request) (any, error) {
 		return nil, authFailed
 	}
 	if r.Action == "withdraw" && outcome.State == "checking" {
-		if err = e.verifyWithdrawal(p, r.ID); err != nil {
+		if err = e.checkWithdrawal(p, r.ID, true); err != nil {
 			return nil, locked
 		}
 		v, n, x = e.read()

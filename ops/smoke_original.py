@@ -10,6 +10,11 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from contract import CONTRACT
+from measure_evidence import clock, finish_clock, observe_clock, stable_clock
 
 
 def check(ok, stage):
@@ -48,10 +53,10 @@ def request(path, body=None):
     conn = http.client.HTTPConnection("127.0.0.1", 8844, timeout=5)
     try:
         conn.request("POST" if body else "GET",path,body,{"Origin":"http://127.0.0.1:8844",
-                     "Content-Type":"application/json", "X-Lantern":"1"})
+                     "Content-Type":"application/json", "X-Lantern":"1", "X-Lantern-Contract":"<client-contract>"})
         r=conn.getresponse()
         r.read()
-        return r.status,r.getheader("X-Lantern-Backup-Mode")
+        return r.status,r.getheader("X-Lantern-Backup-Mode"),r.getheader("X-Lantern-Admission")
     finally:
         conn.close()
 for i in range(50):
@@ -67,15 +72,19 @@ if sys.argv[1]=="claim":
     data={"Action":"claim","Proof":sys.stdin.read(),"Password":secrets.token_hex(24),
           "Name":"Synthetic","Zone":"Asia/Shanghai"}
     if request("/api/v1/identity",json.dumps(data))[0]!=200: sys.exit(3)
+elif sys.argv[1]=="advance":
+    body=json.dumps({"Action":"pair","Name":"Synthetic","Proof":secrets.token_hex(32)})
+    if request("/api/v1/device/pair",body)[0]!=200: sys.exit(7)
 else:
     if request("/api/v1/device/pair",'{"Action":"capabilities"}')[0]!=503: sys.exit(4)
-if request("/readyz")!=(200,"disabled"): sys.exit(5)
+admission="closed" if sys.argv[1]=="isolated" else "open"
+if request("/readyz")!=(200,"disabled",admission): sys.exit(5)
 for path in ("/admin/","/admin/NOTICE-ui.txt","/static/reader.css"):
     if request(path)[0]!=200: sys.exit(6)
-"""
+""".replace("<client-contract>", CONTRACT)
 
 
-def run(arch, root):
+def run(arch, root, report):
     tag = "lantern:ready-" + arch
     image = docker("image", "inspect", "-f", "{{.Id}}", tag).decode()
     check(image.startswith("sha256:") and len(image) == 71, "image identity")
@@ -94,7 +103,6 @@ def run(arch, root):
         "--user=10001:10001",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
-        "--pids-limit=48",
         "--env",
         "PUBLIC_URL=http://127.0.0.1:8844/",
         "--env",
@@ -102,13 +110,17 @@ def run(arch, root):
         "--env",
         "GOMAXPROCS=2",
         "--env",
-        "GOMEMLIMIT=96MiB",
-        "--env",
         "BACKUP_DIR=",
         "--env",
         "LANTERN_BACKUP_MODE=disabled",
     ]
     writer = base + [
+        "--pids-limit=96",
+        "--cpus=1.5",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=16m",
+        "--env",
+        "GOMEMLIMIT=160MiB",
         "--memory=320m",
         "--memory-swap=320m",
         "--env",
@@ -116,7 +128,14 @@ def run(arch, root):
         "--mount",
         f"type=bind,src={root}/gate,dst=/run/lantern-gate,readonly",
     ]
-    reader = base + ["--memory=160m", "--memory-swap=160m"]
+    reader = base + [
+        "--memory=160m",
+        "--memory-swap=160m",
+        "--pids-limit=48",
+        "--cpus=1",
+        "--env",
+        "GOMEMLIMIT=96MiB",
+    ]
     for leaf in ["data", "guard"]:
         mount = f"type=bind,src={root}/{leaf},dst=/{leaf}"
         writer += ["--mount", mount]
@@ -125,7 +144,12 @@ def run(arch, root):
             mount + ",readonly,bind-propagation=rprivate,bind-recursive=readonly",
         ]
 
-    def inspect(live):
+    measurements = []
+    report.update(image=image, writer_memory=measurements)
+    positions = []
+
+    def inspect(live, anchor=None):
+        report["stage"] = "verify-live" if live else "verify-stopped"
         row = json.loads(
             docker(
                 "run",
@@ -133,15 +157,23 @@ def run(arch, root):
                 *reader,
                 image,
                 "-verify-live" if live else "-verify-stopped",
+                *(["-witness-sequence", str(anchor["Sequence"])] if anchor else []),
             )
         )
         check(
             row["Policy"] == "disabled" and row["ABI"] == "original-volumes-v1",
             "wrong proof",
         )
+        if anchor:
+            known = row.pop("Anchor")
+            check(
+                known == {"Sequence": anchor["Sequence"], "Hash": anchor["Commit"]},
+                "historical decision mismatch",
+            )
         return row
 
     def cycle(claim):
+        report["stage"] = "claim" if claim else "restart"
         docker("run", "-d", "--name", name, *writer, image)
         try:
             pid = int(docker("inspect", "-f", "{{.State.Pid}}", name))
@@ -171,6 +203,67 @@ def run(arch, root):
             )
             row = inspect(True)
             check(row["Claimed"] is True and row["Sequence"] > 0, "claim missing")
+            if claim:
+                report["stage"] = "synthetic-pair"
+                positions.append(row)
+                advanced = subprocess.run(
+                    [
+                        "nsenter",
+                        "--target",
+                        str(pid),
+                        "--net",
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        CLIENT,
+                        "advance",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                )
+                check(advanced.returncode == 0, "synthetic advance failed")
+                row = inspect(True, positions[0])
+                check(row["Sequence"] > positions[0]["Sequence"], "no history advance")
+            else:
+                check(
+                    row == inspect(True, positions[0]),
+                    "restart lost the earlier decision",
+                )
+            proc = Path("/proc", str(pid))
+            cg = Path("/sys/fs/cgroup") / (proc / "cgroup").read_text().strip().split(
+                "::"
+            )[-1].lstrip("/")
+            events = {
+                k: int(n)
+                for k, n in map(
+                    str.split, (cg / "memory.events").read_text().splitlines()
+                )
+            }
+            memory = {
+                k: int((cg / ("memory." + k)).read_text()) for k in ("current", "peak")
+            }
+            memory["rss_kib"] = int(
+                next(
+                    line.split()[1]
+                    for line in (proc / "status").read_text().splitlines()
+                    if line.startswith("VmRSS:")
+                )
+            )
+            measurements.append(
+                {
+                    "phase": "claimed" if claim else "restarted",
+                    "events": events,
+                    **memory,
+                }
+            )
+            check(memory["peak"] < 256 * 1024 * 1024, "insufficient writer headroom")
+            check(
+                all(events[k] == 0 for k in ("max", "oom", "oom_kill")),
+                "memory event in writer",
+            )
             docker("stop", "--timeout", "20", name)
             check(
                 docker("inspect", "-f", "{{.State.ExitCode}}", name) == b"0",
@@ -180,11 +273,12 @@ def run(arch, root):
             docker("rm", "-f", name)
         after = fingerprint(root)
         check(
-            row == inspect(False) and after == fingerprint(root),
+            row == inspect(False, positions[0]) and after == fingerprint(root),
             "changed after read-only check",
         )
         return row
 
+    report["stage"] = "initialize"
     docker("run", "--rm", *writer, image, "-init")
     check(not inspect(False)["Claimed"], "unexpected claim")
     before = fingerprint(root)
@@ -216,24 +310,57 @@ def run(arch, root):
         ),
         "backup material created",
     )
-    print(
-        json.dumps(
-            dict(
-                arch=arch,
-                image=image,
-                network="none",
-                business_volumes=2,
-                read_only_live=True,
-                read_only_stopped=True,
-                claim=True,
-                gate=True,
-                restart=True,
-                rejected_operations=4,
-                backup_files=0,
-            ),
-            sort_keys=True,
-        )
+    return dict(
+        arch=arch,
+        image=image,
+        network="none",
+        business_volumes=2,
+        read_only_live=True,
+        read_only_stopped=True,
+        claim=True,
+        gate=True,
+        restart=True,
+        historical_decision_verified=True,
+        rejected_operations=4,
+        backup_files=0,
+        writer_memory=measurements,
+        writer_limits={"cpus": 1.5, "cgroup_mib": 320, "go_mib": 160, "pids": 96},
     )
+
+
+def measured(arch, stage):
+    first = clock()
+    stop = threading.Event()
+    stats = {}
+
+    def monitor():
+        previous = first
+        try:
+            while not stop.wait(0.02):
+                current = clock()
+                observe_clock(stats, first, previous, current)
+                previous = current
+        except Exception:
+            stats["sampling_interrupted"] = True
+
+    thread = threading.Thread(target=monitor, daemon=True)
+    thread.start()
+    report = {"arch": arch, "business_volumes": 2, "outcome": "failed"}
+    try:
+        report.update(run(arch, stage, report))
+    finally:
+        stop.set()
+        thread.join()
+        report.update(clock=stats, start=first, end=finish_clock(stats, first))
+        if sys.exc_info()[0] is None and stable_clock(stats):
+            report["outcome"] = "passed"
+            report["stage"] = "complete"
+        elif not stable_clock(stats):
+            report["failure"] = "unstable-or-incomplete-clock"
+        else:
+            report["failure"] = "synthetic-operation-failed"
+        print(json.dumps(report, sort_keys=True))
+    check(stable_clock(stats), "clock stepped or was not sampled reliably")
 
 
 if __name__ == "__main__":
@@ -247,4 +374,4 @@ if __name__ == "__main__":
         "isolated native Linux only",
     )
     with tempfile.TemporaryDirectory(prefix="lantern-original-", dir="/tmp") as stage:
-        run(arch, Path(stage))
+        measured(arch, Path(stage))

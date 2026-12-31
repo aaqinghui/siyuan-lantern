@@ -24,7 +24,7 @@
 
 1. 核实[权利记录](../platform/MATERIALS.md)，按[单人发布与回退](RELEASE.md)保护主线、标签和环境，完成私库和五件附件的核验准备。保留 GitHub 默认只读权限。启用稳定发布前须再独立执行[只读预检](release_check.py)。
 2. 准备项目专用的 HTTPS OCI 仓库、独立发布和读取身份。上传只发生在受保护的 `private-package` 环境。两端均无公共注册表回退。私库不满足可见性、域名或容量要求时不得发版。
-3. 在 Linux AMD64 安装 Docker Engine、Compose、Python 3、支持 `--source-digest`、`--source-ref` 和 `--deny-self-hosted-runners` 的 GitHub CLI。用独立只读身份访问 GitHub 元数据和证明。私库用另一套只读身份，固定 `registry_host` 与受限 Docker 配置。不要把个人 GitHub 凭据当成镜像凭据。不要把 GitHub 或 Docker 配置挂进应用。使用固定目录 `/opt/lantern-update` 放置 `contract.py`、`github_release.py`、`controller.py`、`host.py` 和 [compose.yaml](compose.yaml)，仅 root 可改。按 [host.example.json](host.example.json) 在主机填 `/etc/lantern-update/host.json`。状态目录 `/var/lib/lantern-update` 由 root 独占，权限 `0700`。Docker 套接字拥有高权限，隔离服务、固定操作和本地审批是关键，禁止从外部直接调用控制命令。
+3. 在 Linux AMD64 安装 Docker Engine、Compose、Python 3、支持 `--source-digest`、`--source-ref` 和 `--deny-self-hosted-runners` 的 GitHub CLI。用独立只读身份访问 GitHub 元数据和证明。私库用另一套只读身份，固定 `registry_host` 与受限 Docker 配置。不要把个人 GitHub 凭据当成镜像凭据。不要把 GitHub 或 Docker 配置挂进应用。使用固定目录 `/opt/lantern-update` 放置 `contract.py`、`github_release.py`、`controller.py`、[original.py](original.py)、`host.py` 和 [compose.yaml](compose.yaml)，仅 root 可改。按 [host.example.json](host.example.json) 在主机填 `/etc/lantern-update/host.json`。状态目录 `/var/lib/lantern-update` 由 root 独占，权限 `0700`。Docker 套接字拥有高权限，隔离服务、固定操作和本地审批是关键，禁止从外部直接调用控制命令。
 4. 首次认领前确定独立域名和根 HTTPS 地址。仅 Caddy 与灯台加入独立的内部桥接网络 `lantern_gateway`，在不冲突的专用网段为 Caddy 固定一个源 IPv4。Caddy 保留现有外部网络及 80/443。不得直接信任动态代理 IP 或整个网段。按 [Caddy 示例](Caddyfile.example) 设置真实域名、唯一协议头、主机名和禁缓存，关闭含完整访问链接、查询、Cookie 或正文的日志。Caddy 只读挂载 `/srv/lantern/gate`，文件是否存在控制维护开关。更新前检查保留路径 `/static/lantern-maintenance-probe` 在关闭时返回带维护标志的 503，开放后返回 404，不使用可能已分配给用户的 `/maintenance-probe`。新建站点也不再允许占用就绪名称 `readyz`。应用不发布 8844 到宿主。当前按直接来源 IP 限速，代理后同类请求可能共用额度，须在隔离代理环境验证流量和管理止损。
 5. 以下第 5 至 7 项仅供默认备份模式。一次性准备互不重叠的 `/srv/lantern/data`、`/srv/lantern/guard`、`/srv/lantern/backups`，属主 `10001:10001`、权限 `0700`。分别保存业务和对象、独立连续性证据与密钥、加密备份。另将授权的独立保护存储挂到 `/mnt/lantern-recovery`，不接受同一设备的普通目录。控制程序复制已校验的加密点并回读 SHA-256。每次采纳或升级都从独立挂载重新取回，在禁网临时目录中用只读密钥挂载验证新服务能解密并隔离导入，再以新旧程序分别检查新卷。不会把备份覆盖到在用卷。不同设备号不能证明异地性，还须核实实际故障域、保留期限、独立密钥保管及隔离恢复。认领材料仅由主人通过受保护的主机路径处理。
 6. 首次安装独立于定时更新。先运行 `python3 -I -B /opt/lantern-update/controller.py --plan-first <发行数字ID>` 核实版本和平台摘要。用 `<registry_host>/siyuan-lantern-runtime@sha256:<批准摘要>` 构造 `LANTERN_IMAGE`，固定 `PUBLIC_URL`、`TRUSTED_PROXY`，拉取精确镜像，在三个确认全新的空目录上仅人工执行一次 `docker compose -f /opt/lantern-update/compose.yaml run --rm --no-deps lantern -init`，再用同一配置 `up -d --no-build --pull never`，完成认领、两卷核查、基准备份与隔离恢复。运行 `--adopt <发行数字ID>` 会核对已运行镜像、容量、HTTPS 和签发记录，进入维护，停服加密备份并做隔离导入，复开检查通过后才进入商店发布步骤。只在获得上架许可、校验好商店后采纳。没有初始状态时定时任务不会建库。
@@ -34,7 +34,7 @@
 
 [本机及首批源码的托管实测](../platform/ACCEPTANCE.md)覆盖两个原生架构的合成短测，实际共享主机仍需独立核验。上线前要求原生 AMD64 运行最终镜像完成同等演练，容器峰值低于 256 MiB、无触顶或 OOM、读取和撤回正确。生产候选容器上限 320 MiB、1.5 核、Go 软限 160 MiB。拉取前、拉取并复核镜像后均按下列公式核准内存，任一失败都不能进入维护。磁盘逐卷及演练目录预留三倍业务逻辑大小再加 2 GiB，并核实备份轮转、临时文件、迁移双份结构和外部备份实际占用。三倍仅是本次切换余量，七份完整历史备份应另算。核验失败则保留旧服务，优先缩小并发、错峰维护及独立备份，不能挤占其它项目。
 
-读取 Linux `/proc/meminfo` 的 `MemAvailable` 为 A。只对即将停止的当前灯台进程，从同一份 `/proc/<pid>/smaps_rollup` 估算可回收量 C。先统一换算为 MiB。用 `max(0, Private_Clean + Private_Dirty - (Rss - Anonymous))` 估计私有匿名驻留页下界，再将 C 限制在 160 MiB 内。缺失、重复或矛盾的进程统计按零折算，无旧进程也不给折算。两次都要求 `A ≥ 192` 且 `A + C ≥ 416`。例如 C 为 40 MiB 时，A 为 375 MiB 会拒绝，376 MiB 才通过。若进程变更、可用内存不可读或拉取后不足，保留当前服务并等待复核。
+读取 Linux `/proc/meminfo` 的 `MemAvailable` 为 A。只对即将停止的当前灯台进程，从同一份 `/proc/<pid>/smaps_rollup` 估算可回收量 C。先统一换算为 MiB。用 `max(0, Private_Clean + Private_Dirty - (Rss - Anonymous))` 估计私有匿名驻留页下界，再将 C 限制在 160 MiB 内。缺失、重复或矛盾的进程统计按零折算，无旧进程也不给折算。双卷首次采纳只核对已运行实例，不会停止它。首次准备、采纳及同镜像核对在拉取前后都强制 C 为零，A 必须至少为 416 MiB。两次都要求 `A ≥ 192` 且 `A + C ≥ 416`。例如 C 为 40 MiB 时，A 为 375 MiB 会拒绝，376 MiB 才通过。若进程变更、可用内存不可读或拉取后不足，保留当前服务并等待复核。
 
 `MemAvailable` 已估算部分可回收缓存，不再加文件页、共享页、Caddy、代理或仓库的内存，也不从已经包含它们的现场读数重复扣除。C 仅是保守的驻留页估计，不能保证操作系统立即归还。主机尚未安装时应在拉取镜像后另做首次准入检查，不得用别的进程替代旧实例。详见[按需私库配置](OCI.md)。
 
@@ -126,6 +126,10 @@ gh api --paginate 'repos/aaqinghui/siyuan-lantern/actions/workflows/474570291/ru
 坏版由授权管理员撤回并发更高修复版。客户端不会自动降级，保留历史查询和后台撤回。
 
 ## 冷启动短验和故障留证
+
+双卷使用 [smoke_original.py](smoke_original.py) 独立短验，不调用三卷备份脚本。测试空卷、认领、一次合成配对推进、原序号摘要、停服、重启和拒绝写入，单独记录两个写者进程的 RSS、容器当前用量、峰值和内存事件。指标不包含并行核验容器、网关、镜像仓库或整机。默认三卷的业务负载不同，数字不能直接替代。
+
+两类短验都采样 UTC 毫秒和单调毫秒。任何墙钟倒退、单调时间倒退、采样不全或累计时间差绝对值超过 100 毫秒都阻止通过。100 毫秒是短验质量门槛。服务本身遇到任何可观察的时间回退仍立即拒绝，不允许通过改时钟、改保护卷或重发写入修补证据。先确认校时状态和测量窗口，异常记录单独保留。旧数据中即使没有 OOM，只要时钟异常也不得充当新候选的通过记录。
 
 只在专用临时 Linux 虚拟机中使用已加载并核对摘要的候选镜像。每次以独立进程运行 [measure.py](measure.py)，设置 `LANTERN_SHORT_GUEST=isolated`、`LANTERN_COLD_ONLY=yes`、`LANTERN_EVIDENCE_DIR` 为受限证据目录。参数为 `arm64 candidate` 或相应原生目标。三次分别使用新三卷，不共用安装或身份。用 `python3 -B ops/check_cold.py <第1份> <第2份> <第3份>` 验证独立性、原号回查、授权状态、停服及资源事件。
 

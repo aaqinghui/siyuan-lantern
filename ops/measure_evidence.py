@@ -73,6 +73,44 @@ def clock():
     }
 
 
+def observe_clock(stats, start, previous, current):
+    # Compare changes, not absolute wall-clock offsets. Both are milliseconds.
+    wall = current["utc_ms"]
+    elapsed = current["monotonic_ms"] - start["monotonic_ms"]
+    skew = abs(wall - start["utc_ms"] - elapsed)
+    stats["samples"] = stats.get("samples", 0) + 1
+    stats["max_wall_skew_ms"] = max(stats.get("max_wall_skew_ms", 0), skew)
+    stats["backward_samples"] = stats.get("backward_samples", 0) + int(
+        wall < previous["utc_ms"]
+    )
+    if current["monotonic_ms"] < previous["monotonic_ms"]:
+        stats["sampling_interrupted"] = True
+    stats["last"] = current
+
+
+def finish_clock(stats, start):
+    now = clock()
+    if stats.get("samples", 0) < 2:
+        stats["sampling_interrupted"] = True
+    observe_clock(stats, start, stats.get("last", start), now)
+    return now
+
+
+def stable_clock(stats):
+    # A short measurement with a stepped clock is not release evidence.
+    return (
+        isinstance(stats, dict)
+        and all(
+            type(stats.get(k)) is int
+            for k in ("samples", "max_wall_skew_ms", "backward_samples")
+        )
+        and stats["samples"] >= 2
+        and stats["backward_samples"] == 0
+        and 0 <= stats["max_wall_skew_ms"] <= 100
+        and stats.get("sampling_interrupted", False) is False
+    )
+
+
 def reference(value):
     return hashlib.sha256(str(value).encode()).hexdigest()[:16]
 
