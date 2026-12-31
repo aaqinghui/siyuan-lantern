@@ -151,8 +151,8 @@ def _next_release(gh, state):
     return gh.pending(active["version"], rejected)
 
 
-def _skip_candidate(gh, host, state, release_id):
-    """No writes. Never classify an error while verifying as a missing promotion."""
+def _skip_candidate(gh, host, state, release_id, *, save=None, prior=None):
+    """Plans are read-only. Reviewed conflicts isolate the current installation."""
     require(
         state.get("phase") in ("settled", "withdrawn")
         and not state.get("pending")
@@ -210,36 +210,41 @@ def _skip_candidate(gh, host, state, release_id):
                 "previously active release",
             )
     require(key not in state.get("withdrawn_releases", {}), "withdrawn release")
+    checked = None
     if original.disabled(host):
         original.policy(current[0])
         original.policy(meta)
-        original.verify_active(host, state)
+        checked = original.review_witness(host, state, save, prior)
     else:
         host.evidence(_current_point(state)["backup_sha256"])
     host.healthy(active["image"])
     host.business(active["image"])
     freeze = gh.confirm_unpromoted(bundle)
     require(_next_release(gh, state) == release_id, "release queue changed")
-    return {
-        "action": "skip-unpromoted",
-        "state_sha256": sha(canonical(state)),
-        "active_receipt": active["receipt"],
-        "release_id": release_id,
-        "version": meta["version"],
-        "previous": meta["previous"],
-        "commit": meta["commit"],
-        "receipt_sha256": key,
-        "freeze": freeze,
-    }, bundle
+    return (
+        {
+            "action": "skip-unpromoted",
+            "state_sha256": sha(canonical(state)),
+            "active_receipt": active["receipt"],
+            "release_id": release_id,
+            "version": meta["version"],
+            "previous": meta["previous"],
+            "commit": meta["commit"],
+            "receipt_sha256": key,
+            "freeze": freeze,
+        },
+        bundle,
+        checked,
+    )
 
 
 def skip_plan(gh, host, state, release_id):
-    plan, bundle = _skip_candidate(gh, host, state, release_id)
+    plan, bundle, _ = _skip_candidate(gh, host, state, release_id)
     gh.recheck_unpromoted(bundle, plan["freeze"])
     return plan
 
 
-def skip_reviewed(gh, host, state, save, path, now=None):
+def skip_reviewed(gh, host, state, save, path, now=None, *, prior=None):
     info = path.lstat()
     require(
         stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
@@ -265,7 +270,11 @@ def skip_reviewed(gh, host, state, save, path, now=None):
         )
 
     require(inside_window(), "exclusive owner window missing or expired")
-    plan, bundle = _skip_candidate(gh, host, state, entry.get("release_id"))
+    if original.disabled(host) and prior is None:
+        prior = check_recovery_input(host, state, "skip-unpromoted", save)
+    plan, bundle, checked = _skip_candidate(
+        gh, host, state, entry.get("release_id"), save=save, prior=prior
+    )
     require(
         set(entry) == set(plan) | {"approved_at", "evidence_sha256", "exclusive_until"}
         and all(entry[name] == value for name, value in plan.items()),
@@ -275,6 +284,8 @@ def skip_reviewed(gh, host, state, save, path, now=None):
         **state,
         "unpromoted_skips": {**_skips(state), str(entry["release_id"]): entry},
     }
+    if checked is not None:
+        fresh["volume_check"] = checked
     # The queue lookup and approval comparison above may have taken time.
     # Under state_lock and the owner freeze, recheck BOTH remote observations
     # around signature reads. Nothing below can reach GitHub or the host.
@@ -333,7 +344,16 @@ def _apply(
     original.persisted(host, state)
     require(
         state.get("phase")
-        in {"settled", "healthy", "publishing", "verifying", "adopt", "withdrawn"},
+        in {
+            "settled",
+            "healthy",
+            "publishing",
+            "verifying",
+            "adopt",
+            "adopting",
+            "withdrawn",
+        }
+        and adopt == (state.get("phase") in ("adopt", "adopting")),
         "interrupted deployment requires inspection",
     )
     require(
@@ -366,6 +386,19 @@ def _apply(
         "contract": meta["contract"],
         "data": meta["data"],
     }
+
+    if adopt:
+        require(
+            state == {"phase": "adopt"}
+            or (
+                original.disabled(host)
+                and state["phase"] == "adopting"
+                and state["active"] == action
+                and not state.get("pending")
+                and not state.get("store_targets")
+            ),
+            "cannot adopt twice or change the first release",
+        )
 
     def phase(name, **kwargs):
         state.update(phase=name, **kwargs)
@@ -455,9 +488,7 @@ def _apply(
     def remember():
         state.setdefault("store_seen", {})[key] = observation
 
-    if adopt:
-        require(state == {"phase": "adopt"}, "cannot adopt twice")
-    else:
+    if not adopt:
         if version(v) < version(old["version"]):
             return "older release ignored"
         if v == old["version"]:
@@ -489,6 +520,8 @@ def _apply(
             )
             if status == "verified":
                 remember()
+                if adopt and original.disabled(host):
+                    save(state)
             require(
                 (status == "absent" and key not in seen)
                 or (adopt and status == "verified"),
@@ -500,7 +533,9 @@ def _apply(
                 phase("verifying" if state["phase"] == "settled" else state["phase"])
             raise
         if original.disabled(host):
-            original.activate(host, state, phase, action, binding, baseline, adopt)
+            original.activate(
+                host, state, phase, action, binding, baseline, adopt, save
+            )
         else:
             # Candidate inputs are tentative until preflight succeeds. Persist the
             # predecessor and the pending receipt in the same atomic state write.
@@ -664,22 +699,20 @@ def verify_local_release(row):
     version(row["version"])
 
 
-def check_recovery_input(host, state, op, save=None):
+def check_recovery_input(host, state, op, save=None, *, prior=None):
     # Also called by the CLI before consuming approval or changing the saved phase.
+    checked = None
     original.persisted(host, state)
     if original.disabled(host):
         require(
             op in ("retry-store", "ack-withdrawal", "skip-unpromoted"),
             "no restore or rollback on original volumes",
         )
-        # A reviewed operation is bound to the prior state hash. Save only
-        # an isolation decision here, never silently rebind the review.
-        try:
-            original.verify_active(host, state)
-        except original.Conflict:
-            if save is not None:
-                original.quarantine(host, state, save)
-            raise
+        require(
+            state.get("phase") in ("settled", "withdrawn", "verifying", "publishing"),
+            "not a reviewable state",
+        )
+        checked = original.review_witness(host, state, save, prior)
     if op == "ack-withdrawal":
         require(
             state.get("phase") in ("verifying", "publishing"),
@@ -729,6 +762,7 @@ def check_recovery_input(host, state, op, save=None):
             and state.get("active") in (previous, pending),
             "broken local rollback chain",
         )
+    return checked
 
 
 def accept_review(path, state, operation, save, now=None, host=None):
@@ -783,9 +817,9 @@ def accept_review(path, state, operation, save, now=None, host=None):
     save(state)
 
 
-def recover(gh, host, state, save, op):
+def recover(gh, host, state, save, op, *, prior=None):
     current = state["phase"]
-    check_recovery_input(host, state, op, save)
+    checked = check_recovery_input(host, state, op, save, prior=prior)
     if op == "bind-first-point":
         approval = state.get("last_review", {})
         ref = approval.get("point_sha256")
@@ -844,6 +878,8 @@ def recover(gh, host, state, save, op):
             host.market(meta, b"", "confirm-withdrawal") == "withdrawn",
             "withdrawal not confirmed",
         )
+        if checked is not None:
+            state["volume_check"] = original.review_witness(host, state, save, checked)
         state.setdefault("store_seen", {})[key] = identity
         state.setdefault("withdrawn_releases", {})[key] = {
             "identity": identity,
@@ -858,6 +894,9 @@ def recover(gh, host, state, save, op):
         )
     if op == "retry-store":
         require(current == "publishing", "no uncertain upload")
+        if checked is not None and checked != state["volume_check"]:
+            state["volume_check"] = checked
+            save(state)
         return reconcile(
             gh, host, state, save, state["active"]["release"], retry_store=True
         )
@@ -1085,11 +1124,17 @@ def main():
             return row
 
         # Re-close an interrupted opening even if the provider is offline.
-        if original.disabled(host) and state_path.exists():
+        if (
+            original.disabled(host)
+            and state_path.exists()
+            and args.plan_skip is None
+            and args.plan_first is None
+        ):
             original.hold_interrupted(host, load_state())
+        prior = None
         if args.recover:
             state = load_state()
-            check_recovery_input(host, state, args.recover, save)
+            prior = check_recovery_input(host, state, args.recover, save)
         if not local_only:
             gh = Github()
             require(
@@ -1107,7 +1152,12 @@ def main():
             else:
                 print(
                     skip_reviewed(
-                        gh, host, state, save, SETTINGS.with_name("recovery.json")
+                        gh,
+                        host,
+                        state,
+                        save,
+                        SETTINGS.with_name("recovery.json"),
+                        prior=prior,
                     )
                 )
             return
@@ -1119,7 +1169,7 @@ def main():
                 save,
                 host=host,
             )
-            print(recover(gh, host, state, save, args.recover))
+            print(recover(gh, host, state, save, args.recover, prior=prior))
             return
         require(not GATE.exists(), "maintenance marker must be reviewed")
         if args.plan_first is not None or args.prepare_first is not None:
@@ -1138,8 +1188,15 @@ def main():
             print("Verified", bundle[0]["version"], bundle[0]["images"]["amd64"])
             return
         if args.adopt is not None:
-            require(not state_path.exists(), "already initialized")
             state = {"phase": "adopt"}
+            if state_path.exists():
+                state = load_state()
+                require(
+                    original.disabled(host)
+                    and state["phase"] == "adopting"
+                    and state["active"]["release"] == args.adopt,
+                    "already initialized",
+                )
             release_id = args.adopt
         else:
             state = load_state()

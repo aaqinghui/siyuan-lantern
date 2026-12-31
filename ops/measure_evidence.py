@@ -73,41 +73,169 @@ def clock():
     }
 
 
-def observe_clock(stats, start, previous, current):
-    # Compare changes, not absolute wall-clock offsets. Both are milliseconds.
+CLOCK_PERIOD_MS = 20
+MAX_CLOCK_GAP_MS = 5 * CLOCK_PERIOD_MS
+MAX_WALL_SKEW_MS = 100
+
+
+def clock_fault(stats, phase, code):
+    # Keep the first observed failure even when teardown has its own error.
+    stats.setdefault("fault", {"phase": phase, "code": code})
+
+
+def observe_clock(stats, start, previous, current, phase="measurement"):
+    # A ten-second pause can look perfectly synchronized at its endpoints.
+    # Validate the monotonic sampling interval independently from wall skew.
+    stats.setdefault("first", start)
+    if stats["first"] != start or stats.get("last", start) != previous:
+        stats["sampling_interrupted"] = True
+        clock_fault(stats, phase, "discontinuous-samples")
+    gap = current["monotonic_ms"] - previous["monotonic_ms"]
     wall = current["utc_ms"]
     elapsed = current["monotonic_ms"] - start["monotonic_ms"]
     skew = abs(wall - start["utc_ms"] - elapsed)
+    counts = stats.setdefault("phase_samples", {})
+    counts[phase] = counts.get(phase, 0) + 1
     stats["samples"] = stats.get("samples", 0) + 1
+    stats["max_gap_ms"] = max(stats.get("max_gap_ms", 0), gap)
     stats["max_wall_skew_ms"] = max(stats.get("max_wall_skew_ms", 0), skew)
     stats["backward_samples"] = stats.get("backward_samples", 0) + int(
         wall < previous["utc_ms"]
     )
-    if current["monotonic_ms"] < previous["monotonic_ms"]:
+    if gap < 0:
         stats["sampling_interrupted"] = True
+        clock_fault(stats, phase, "monotonic-backward")
+    elif wall < previous["utc_ms"]:
+        clock_fault(stats, phase, "utc-backward")
+    elif gap > MAX_CLOCK_GAP_MS:
+        clock_fault(stats, phase, "sample-gap")
+    elif skew > MAX_WALL_SKEW_MS:
+        clock_fault(stats, phase, "wall-skew")
     stats["last"] = current
 
 
-def finish_clock(stats, start):
+def finish_clock(stats, start, phase="measurement"):
     now = clock()
     if stats.get("samples", 0) < 2:
         stats["sampling_interrupted"] = True
-    observe_clock(stats, start, stats.get("last", start), now)
+        clock_fault(stats, phase, "insufficient-samples")
+    observe_clock(stats, start, stats.get("last", start), now, phase)
     return now
 
 
+def timepoint(point):
+    return isinstance(point, dict) and all(
+        type(point.get(k)) is int for k in ("utc_ms", "monotonic_ms")
+    )
+
+
 def stable_clock(stats):
-    # A short measurement with a stepped clock is not release evidence.
-    return (
+    if not (
         isinstance(stats, dict)
+        and timepoint(stats.get("first"))
+        and timepoint(stats.get("last"))
         and all(
             type(stats.get(k)) is int
-            for k in ("samples", "max_wall_skew_ms", "backward_samples")
+            for k in ("samples", "max_gap_ms", "max_wall_skew_ms", "backward_samples")
         )
         and stats["samples"] >= 2
         and stats["backward_samples"] == 0
-        and 0 <= stats["max_wall_skew_ms"] <= 100
+        and 0 < stats["max_gap_ms"] <= MAX_CLOCK_GAP_MS
+        and 0 <= stats["max_wall_skew_ms"] <= MAX_WALL_SKEW_MS
         and stats.get("sampling_interrupted", False) is False
+        and "fault" not in stats
+    ):
+        return False
+    counts = stats.get("phase_samples")
+    if (
+        not isinstance(counts, dict)
+        or not counts
+        or not all(
+            isinstance(k, str) and k and type(n) is int and n > 0
+            for k, n in counts.items()
+        )
+        or sum(counts.values()) != stats["samples"]
+    ):
+        return False
+    elapsed = stats["last"]["monotonic_ms"] - stats["first"]["monotonic_ms"]
+    wall = stats["last"]["utc_ms"] - stats["first"]["utc_ms"]
+    return (
+        0 < elapsed <= stats["max_gap_ms"] * stats["samples"]
+        and wall >= 0
+        and abs(wall - elapsed) <= stats["max_wall_skew_ms"]
+    )
+
+
+def covered_clock(report):
+    """Cold and full runs must cover initialization through the stopped readback."""
+    stats = report.get("clock")
+    if (
+        not stable_clock(stats)
+        or report.get("start") != stats["first"]
+        or report.get("end") != stats["last"]
+    ):
+        return False
+    if not stats["phase_samples"].get("stopped-readback"):
+        return False
+    points = report.get("checkpoints")
+    if (
+        not isinstance(points, list)
+        or not points
+        or not all(isinstance(p, dict) and timepoint(p.get("time")) for p in points)
+    ):
+        return False
+    if points[0].get("step") != "initialized" or points[-1].get("step") != "stopped":
+        return False
+    for key in ("monotonic_ms", "utc_ms"):
+        times = [
+            stats["first"][key],
+            *(p["time"][key] for p in points),
+            stats["last"][key],
+        ]
+        if times != sorted(times):
+            return False
+    return True
+
+
+class ClockSampler:
+    """A dedicated sampler independent of the application process and its cgroup."""
+
+    def __init__(self, start, phase):
+        self.first = start
+        self.phase = phase
+        self.stats = {}
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._sample, daemon=True)
+        self.thread.start()
+
+    def _sample(self):
+        previous = self.first
+        try:
+            while not self.done.wait(CLOCK_PERIOD_MS / 1000):
+                current = clock()
+                observe_clock(self.stats, self.first, previous, current, self.phase())
+                previous = current
+        except Exception:
+            self.stats["sampling_interrupted"] = True
+            clock_fault(self.stats, self.phase(), "sampler-failed")
+
+    def finish(self):
+        self.done.set()
+        self.thread.join()
+        finish_clock(self.stats, self.first, self.phase())
+        return self.stats
+
+
+def error_code(exc):
+    # Never persist a command, stderr, exception message or HTTP body.
+    for attr in ("returncode", "errno"):
+        code = getattr(exc, attr, None)
+        if type(code) is int:
+            return code
+    return (
+        "timeout"
+        if type(exc).__name__ in ("TimeoutError", "TimeoutExpired")
+        else "operation-failed"
     )
 
 
@@ -320,7 +448,9 @@ class Trace:
             self.save()
 
     def complete(self, ok, **summary):
-        now = clock()
+        # Teardown cleanup is outside the measured interval. The timestamp
+        # includes the stopped-volume check and cannot drift on a second save.
+        now = self.report.get("clock", {}).get("last") or clock()
         self.report.update(
             summary,
             end=now,

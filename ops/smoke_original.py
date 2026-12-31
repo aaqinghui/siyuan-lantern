@@ -10,16 +10,21 @@ import secrets
 import subprocess
 import sys
 import tempfile
-import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract import CONTRACT
-from measure_evidence import clock, finish_clock, observe_clock, stable_clock
+from measure_evidence import ClockSampler, clock, error_code, stable_clock
 
 
-def check(ok, stage):
+class ProbeFailure(RuntimeError):
+    def __init__(self, stage, code=None):
+        super().__init__(stage)
+        self.returncode = code
+
+
+def check(ok, stage, code=None):
     if not ok:
-        raise RuntimeError(stage)
+        raise ProbeFailure(stage, code)
 
 
 def docker(*args, reject=False):
@@ -33,6 +38,7 @@ def docker(*args, reject=False):
     check(
         (proc.returncode == 1) if reject else (proc.returncode == 0),
         "unexpected container result",
+        proc.returncode,
     )
     return proc.stdout.strip()
 
@@ -200,6 +206,7 @@ def run(arch, root, report):
             check(
                 probe.returncode == 0,
                 "local synthetic HTTP stage " + str(probe.returncode),
+                probe.returncode,
             )
             row = inspect(True)
             check(row["Claimed"] is True and row["Sequence"] > 0, "claim missing")
@@ -224,7 +231,11 @@ def run(arch, root, report):
                     stderr=subprocess.DEVNULL,
                     timeout=20,
                 )
-                check(advanced.returncode == 0, "synthetic advance failed")
+                check(
+                    advanced.returncode == 0,
+                    "synthetic advance failed",
+                    advanced.returncode,
+                )
                 row = inspect(True, positions[0])
                 check(row["Sequence"] > positions[0]["Sequence"], "no history advance")
             else:
@@ -264,13 +275,22 @@ def run(arch, root, report):
                 all(events[k] == 0 for k in ("max", "oom", "oom_kill")),
                 "memory event in writer",
             )
+            report["stage"] = "writer-stop"
             docker("stop", "--timeout", "20", name)
-            check(
-                docker("inspect", "-f", "{{.State.ExitCode}}", name) == b"0",
-                "dirty exit",
-            )
+            exit_code = int(docker("inspect", "-f", "{{.State.ExitCode}}", name))
+            check(exit_code == 0, "dirty exit", exit_code)
         finally:
-            docker("rm", "-f", name)
+            original_error = sys.exc_info()[0] is not None
+            try:
+                docker("rm", "-f", name)
+            except Exception as exc:
+                report["cleanup_error"] = {
+                    "phase": "writer-cleanup",
+                    "code": error_code(exc),
+                }
+                if not original_error:
+                    report["stage"] = "writer-cleanup"
+                    raise
         after = fingerprint(root)
         check(
             row == inspect(False, positions[0]) and after == fingerprint(root),
@@ -281,6 +301,7 @@ def run(arch, root, report):
     report["stage"] = "initialize"
     docker("run", "--rm", *writer, image, "-init")
     check(not inspect(False)["Claimed"], "unexpected claim")
+    report["stage"] = "rejection-checks"
     before = fingerprint(root)
     for args in (
         ["-checkpoint"],
@@ -330,35 +351,39 @@ def run(arch, root, report):
 
 def measured(arch, stage):
     first = clock()
-    stop = threading.Event()
-    stats = {}
-
-    def monitor():
-        previous = first
-        try:
-            while not stop.wait(0.02):
-                current = clock()
-                observe_clock(stats, first, previous, current)
-                previous = current
-        except Exception:
-            stats["sampling_interrupted"] = True
-
-    thread = threading.Thread(target=monitor, daemon=True)
-    thread.start()
-    report = {"arch": arch, "business_volumes": 2, "outcome": "failed"}
+    report = {
+        "arch": arch,
+        "business_volumes": 2,
+        "outcome": "failed",
+        "stage": "image-inspect",
+    }
+    sampler = ClockSampler(first, lambda: report["stage"])
     try:
         report.update(run(arch, stage, report))
+    except Exception as exc:
+        report["failure"] = {
+            "category": "synthetic-operation-failed",
+            "phase": report["stage"],
+            "code": error_code(exc),
+        }
+        raise
     finally:
-        stop.set()
-        thread.join()
-        report.update(clock=stats, start=first, end=finish_clock(stats, first))
+        stats = sampler.finish()
+        report.update(clock=stats, start=first, end=stats["last"])
         if sys.exc_info()[0] is None and stable_clock(stats):
             report["outcome"] = "passed"
             report["stage"] = "complete"
-        elif not stable_clock(stats):
-            report["failure"] = "unstable-or-incomplete-clock"
         else:
-            report["failure"] = "synthetic-operation-failed"
+            # Keep the original operation error even if the clock failed too.
+            report.setdefault(
+                "failure",
+                {
+                    "category": "unstable-or-incomplete-clock",
+                    "phase": report["stage"],
+                    "code": "clock-incomplete",
+                    **stats.get("fault", {}),
+                },
+            )
         print(json.dumps(report, sort_keys=True))
     check(stable_clock(stats), "clock stepped or was not sampled reliably")
 

@@ -152,26 +152,59 @@ def quarantine(host, state, save):
         save(state)
 
 
-def verify_active(host, state, save=None):
+def verify_active(host, state, save=None, *, prior=None, advance=True):
+    """A read-only plan passes no writer. Reviews pin their state hash until commit."""
     bound = persisted(host, state)
     active = state["active"]
+    if prior is not None:
+        # This is an in-process observation, never an approval-file input.
+        require(prior["receipt"] == active["receipt"], "reviewed receipt changed")
+        seen = check_proof(prior["proof"])
+        require(
+            seen["Install"] == bound["Install"]
+            and (seen == bound or seen["Sequence"] > bound["Sequence"]),
+            "reviewed witness predates the saved head",
+        )
+        bound = seen
     try:
         proof = check_images(host, [active["image"]], live=True, floor=bound)
     except Conflict:
         if save is not None:
+            state["volume_check"] = {"receipt": active["receipt"], "proof": bound}
             quarantine(host, state, save)
         raise
-    if save is not None and proof != bound:
+    if save is not None and advance and proof != state["volume_check"]["proof"]:
         state["volume_check"] = {"receipt": active["receipt"], "proof": proof}
         save(state)
     return proof
+
+
+def review_witness(host, state, save, prior=None):
+    # Keep the signed state hash intact on a successful read. Only a confirmed
+    # contradiction can close the gate and persist an isolated state here.
+    proof = verify_active(host, state, save, prior=prior, advance=False)
+    return {"receipt": state["active"]["receipt"], "proof": proof}
 
 
 def prepare(gh, host, state, action, meta, adopt, save):
     policy(meta)
     persisted(host, state)
     if adopt:
-        return check_images(host, [action["image"]], live=True)
+        if state["phase"] == "adopting":
+            require(state["active"] == action, "cannot rebind initial adoption")
+            return verify_active(host, state, save)
+        require(state == {"phase": "adopt"}, "invalid first observation")
+        baseline = check_images(host, [action["image"]], live=True)
+        # A retry after interruption must not accept a new installation as
+        # the baseline. This phase does not authorize polling or publication.
+        state.update(
+            phase="adopting",
+            backup_mode="disabled",
+            active=action,
+            volume_check={"receipt": action["receipt"], "proof": baseline},
+        )
+        save(state)
+        return baseline
     previous = state["active"]
     # Reverify even when advancing from a reviewed store withdrawal.
     bundle = gh.fetch(previous["release"])
@@ -189,7 +222,7 @@ def prepare(gh, host, state, action, meta, adopt, save):
     return baseline
 
 
-def activate(host, state, phase, action, binding, baseline, adopt):
+def activate(host, state, phase, action, binding, baseline, adopt, save):
     key = action["receipt"]
     targets = {**state.get("store_targets", {}), key: binding}
     target = action["image"]
@@ -197,7 +230,10 @@ def activate(host, state, phase, action, binding, baseline, adopt):
     if adopt:
         # Never initialize, stop or re-claim a running installation.
         host.business(target)
-        check_images(host, [target], live=True, exact=baseline)
+        # Real business progress remains subject to the original exact-head
+        # rule: preserve the proven newer floor and retry the same release.
+        current = verify_active(host, state, save)
+        require(current == baseline, "adoption advanced; retry the same release")
         phase(
             "healthy",
             backup_mode="disabled",

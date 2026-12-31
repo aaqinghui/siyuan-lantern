@@ -32,11 +32,11 @@
     "origin": "new"
   },
   "ops/ORIGINAL.md": {
-    "sha256": "2e740ab35138dee83fc0b7f9cda096098512001a09daaf48278218ed9dd3ca53",
+    "sha256": "921176a02a3432325b0840f48506c2592cd9f65e36ebe8b19e6e29a34399f0b8",
     "origin": "new"
   },
   "ops/README.md": {
-    "sha256": "32eb16b0e518660005982770e7e8fa84f984952b67eb70e866869372ec429118",
+    "sha256": "0030e22c5d4b259612d237510bc89d7d9de5292410f44799ff046b6d8be0486d",
     "origin": "new"
   },
   "ops/RELEASE.md": {
@@ -52,11 +52,11 @@
     "origin": "new"
   },
   "ops/check_cold.py": {
-    "sha256": "94dab25c3d39ce554eafef4062047f1b4414803716fef63eeb19b5b71e3c70cf",
+    "sha256": "df54c4d8894e4297eeb3b95b3cabf060dedea0c61db6ac55186a64b70e9f1b02",
     "origin": "new"
   },
   "ops/check_metrics.py": {
-    "sha256": "b7248b2beea21697135bda193dc7e93874c9b51eec390d33528fd6eaa9ed6eb9",
+    "sha256": "fd9b8fc0593d62439546f2f1eb0a68e05dba9dc7a36ad62d6e7940d7281f09c5",
     "origin": "new"
   },
   "ops/compose.no-backup.yaml": {
@@ -72,7 +72,7 @@
     "origin": "new"
   },
   "ops/controller.py": {
-    "sha256": "643a9079fc68ed49611e43629bae829fa7088f6bf886224191dd9ea161608757",
+    "sha256": "f44c181c42a610a4e46b36de4b63c71572faa81904bb5b7dd7def6dfbaa0ca8a",
     "origin": "new"
   },
   "ops/gate.py": {
@@ -132,11 +132,11 @@
     "origin": "new"
   },
   "ops/measure.py": {
-    "sha256": "4b3b6773c83e8a1eed59a2c046bce3f628de7a06641c778b15821f33a81d6b33",
+    "sha256": "07cb517c2b393d9b067bb15a97ee8eab0c3b24accef41580c6a96761bf9fde00",
     "origin": "new"
   },
   "ops/measure_evidence.py": {
-    "sha256": "1cadfd0b6c43feaa4ad91f53e15a71b61d777111784a6c2975e0e89a4146a216",
+    "sha256": "741f29c205fa511d2dfe7ab7d40c2b5376247b05a5c077ef0e516b40987f98e7",
     "origin": "new"
   },
   "ops/native.sh": {
@@ -144,7 +144,7 @@
     "origin": "new"
   },
   "ops/original.py": {
-    "sha256": "1e70ca6fe25e539c6ef0356958746348a97eb5cd2e2f2284f4fcf08c35ef6546",
+    "sha256": "ac95b86bcf15153ee00333494a4b08f17443870fd5173d302043e15aa328a3e4",
     "origin": "new"
   },
   "ops/protection_plan.py": {
@@ -180,7 +180,11 @@
     "origin": "new"
   },
   "ops/smoke_original.py": {
-    "sha256": "8de54a1e5a742f42e5a539c5b09bef02999544bd509cbb17c5d693cb6c8f7750",
+    "sha256": "9500a89a287f85c2e72de930faca5b48c24dbf23cac5ce722cc9d7a479dd44b6",
+    "origin": "new"
+  },
+  "ops/test_adoption_review.py": {
+    "sha256": "067e9f1d3b79bb8997460caae3c4bd571b626705f6c5ad0ee1f7ec7cf93cd51a",
     "origin": "new"
   },
   "ops/test_headroom.py": {
@@ -196,7 +200,7 @@
     "origin": "new"
   },
   "ops/test_measure_failure.py": {
-    "sha256": "96daf6066fa59dbbc7c6784a9ec87d91339f88e92f670ec0dbc27086c337f030",
+    "sha256": "1477f41c926b76fefe7d315667ad0069f81273a65d8e284322387f5ac40eaa25",
     "origin": "new"
   },
   "ops/test_observation.py": {
@@ -260,7 +264,7 @@
     "origin": "baseline"
   },
   "platform/ACCEPTANCE.md": {
-    "sha256": "e00a8c37584b05012f82e1dafe56dfffa7612e10db624301e74d5d277c763890",
+    "sha256": "f7f237accee940f641c27c58fea9d11e51b8e1adb620ff10d7fda601974ce175",
     "origin": "modified"
   },
   "platform/Dockerfile": {

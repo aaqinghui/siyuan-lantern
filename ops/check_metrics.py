@@ -5,10 +5,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_evidence import stable_clock
+from measure_evidence import covered_clock
 
 d = json.load(open(sys.argv[2]))
-assert stable_clock(d.get("clock")), "clock stepped or was not sampled reliably"
+if not covered_clock(d):
+    raise SystemExit("clock stepped or full-span sampling is incomplete")
 assert d["outcome"]=="passed" and not d["cold_only"] and d["unclaimed_probe_verified"]
 assert d["offline"]["stopped"] and d["offline"]["inspect"] and not d["volumes_retained"]
 assert all(x["result"]=="ok" for x in d["actions"] if x["action"]=="grant")
