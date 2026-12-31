@@ -1,6 +1,6 @@
 # 发布、更新与恢复
 
-[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已公开并触发 [GitHub 托管检查](https://github.com/aaqinghui/siyuan-lantern/actions/runs/52787276117)。尚未发布正式版本、更新线上服务或登录真实商店。操作员应把主机控制程序从获准快照单独安装到受保护目录，禁止从每次下载的 ZIP、发行说明或镜像中更新控制程序。
+[首批源码](https://github.com/aaqinghui/siyuan-lantern/commit/817bf15edf36ca91319ae686ba0a6e0b03cfd037)已公开并触发 [GitHub 托管检查](https://github.com/aaqinghui/siyuan-lantern/actions/runs/52787276117)。受保护标签 `v0.5.2` 未生成正式发行。后续通过新版本发布，不重绑原标签。操作员应把主机控制程序从获准快照单独安装到受保护目录，禁止从每次下载的 ZIP、发行说明或镜像中更新控制程序。
 
 **先确定安装策略。** 默认保留原有备份、演练与回退机制。只在全新安装上可选择[显式无备份](ORIGINAL.md)，沿用以下通用流程与首次接入第 1 至 4 项，改按专用两卷模板和更新单元操作。磁盘损坏无法恢复数据。无备份实例没有密钥、恢复点或回退授权，不得套用默认模式的停机备份和恢复步骤。
 

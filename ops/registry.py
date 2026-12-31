@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import ssl
+import time
 import sys
 from urllib.parse import urlsplit
 
@@ -35,6 +36,34 @@ MAX_BLOB = 64 << 20
 MAX_JSON = 1 << 20
 PUBLISHER = "lantern-publisher"
 MARKER = "private-check-v1"
+CONTROL_TIMEOUT = 60
+SEND_BLOCK = 64 << 10
+MIN_UPLOAD_RATE = 16 << 10
+MAX_UPLOAD_SECONDS = 600
+
+
+def upload_budget(size):
+    """One absolute budget for the authenticated payload and first response."""
+    return min(
+        MAX_UPLOAD_SECONDS,
+        CONTROL_TIMEOUT + (size + MIN_UPLOAD_RATE - 1) // MIN_UPLOAD_RATE,
+    )
+
+
+def time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise Refuse("private upload deadline expired; verify receipt before any retry")
+    return left
+
+
+def payload_blocks(data, transport, deadline):
+    # A single fixed-length PUT, not an OCI PATCH or a second upload attempt.
+    # Bound every send and do not extend the deadline as progress is made.
+    view = memoryview(data)
+    for start in range(0, len(view), SEND_BLOCK):
+        transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
+        yield view[start : start + SEND_BLOCK]
 
 
 def digest(raw):
@@ -125,16 +154,41 @@ class Registry:
         if media:
             headers["Content-Type"] = media
         # No proxy, redirect, challenge callback, credentials in argv, or verbose errors.
-        conn = http.client.HTTPSConnection(self.host, timeout=60, context=self.context)
+        conn = http.client.HTTPSConnection(
+            self.host, timeout=CONTROL_TIMEOUT, context=self.context
+        )
+        deadline = None
         try:
+            if (
+                method == "PUT"
+                and auth
+                and path.startswith(BASE + "blobs/uploads/")
+                and media == "application/octet-stream"
+                and isinstance(body, bytes)
+                and len(body) > SEND_BLOCK
+            ):
+                require(len(body) <= MAX_BLOB, "invalid OCI blob size")
+                # Connect (including TLS) under the ordinary control timeout.
+                conn.connect()
+                transport = conn.sock
+                deadline = time.monotonic() + upload_budget(len(body))
+                headers["Content-Length"] = str(len(body))
+                body = payload_blocks(body, transport, deadline)
             conn.request(method, path, body=body, headers=headers)
+            if deadline is not None:
+                # The kernel may still have queued payload bytes when send returns.
+                transport.settimeout(time_left(deadline))
             response = conn.getresponse()
+            if deadline is not None:
+                transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
             fields = response.headers
             for field in ("Location", "Docker-Content-Digest", "WWW-Authenticate"):
                 require(
                     len(fields.get_all(field, [])) <= 1, "ambiguous registry response"
                 )
             data = response.read(limit + 1)
+            if deadline is not None:
+                time_left(deadline)
             require(len(data) <= limit, "registry response too large")
             return response.status, fields, data
         except (OSError, http.client.HTTPException):

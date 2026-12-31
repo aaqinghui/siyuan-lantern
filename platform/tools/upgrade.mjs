@@ -198,7 +198,7 @@ try {
   console.log(
     "PASS " +
       baseline +
-      " to 0.5.2 restart: independent journal and backup, revoked link stayed closed, valid link and historical decision preserved, author session invalidated",
+      " to 0.5.3 restart: independent journal and backup, revoked link stayed closed, valid link and historical decision preserved, author session invalidated",
   );
 } finally {
   await stop();

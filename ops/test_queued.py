@@ -195,9 +195,9 @@ class Queued(TestCase):
 
     def publish_correction(self, c):
         prior_fetch = c.api.fetch
-        with patch.object(f, "HIGH", "0.5.4"):
+        with patch.object(f, "HIGH", f.AFTER):
             blob = f.higher_zip()
-            c.client.packages["0.5.4"] = blob
+            c.client.packages[f.AFTER] = blob
 
         def fetch(rid):
             if rid != 103:
@@ -205,7 +205,7 @@ class Queued(TestCase):
             m, _, _, _ = prior_fetch(102)
             m = {
                 **m,
-                "version": "0.5.4",
+                "version": f.AFTER,
                 "sha256": sha(blob),
                 "commit": "9" * 40,
                 "images": {**m["images"], "amd64": "sha256:" + "9" * 64},
@@ -225,7 +225,7 @@ class Queued(TestCase):
         self.restart(c)
         c.api.pending = Mock(return_value=None)
         self.poll(c)
-        self.assertEqual(c.client.uploaded, ["0.5.4"])
+        self.assertEqual(c.client.uploaded, [f.AFTER])
         self.assertEqual(c.state["active"]["release"], 103)
         self.assertEqual(c.state["backup_sha256"], "e" * 64)
         self.assertEqual(c.state["drill_sha256"], "e" * 64)

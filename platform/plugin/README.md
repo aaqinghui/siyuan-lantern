@@ -1,4 +1,4 @@
-# 灯台发布 0.5.2
+# 灯台发布 0.5.3
 
 作者为 `aaqinghui`。[项目主页](https://github.com/aaqinghui/siyuan-lantern) · [版本发布](https://github.com/aaqinghui/siyuan-lantern/releases)。
 
