@@ -7,10 +7,12 @@ const labels: Record<string, string> = {
   Feed: "RSS 订阅",
 };
 const enabled = (k: string) =>
-  props.policy[k] !== "off" && (!props.upper || props.upper[k] === "on");
+  props.upper
+    ? props.policy[k] !== "off" && props.upper[k] === "on"
+    : props.policy[k] === "on";
 </script>
 <template>
-  <div class="fields">
+  <div class="fields policy">
     <label
       v-for="key in blog
         ? ['Discover', 'Index', 'Feed']
@@ -23,17 +25,17 @@ const enabled = (k: string) =>
         <option value="off">关闭</option></select
       ><small>{{
         !enabled("Discover")
-          ? "发现关闭，派生展示关闭"
+          ? "随站内发现关闭"
           : !enabled(key)
             ? upper?.[key] === "off"
               ? "受站点限制"
               : "本项已关闭"
-            : "实际开启"
+            : "允许展示"
       }}</small></label
     >
   </div>
-  <p>
-    关闭发现会隐藏目录、搜索、反链、卡片、地图和订阅。文章直达和附件仍可访问。<span
+  <p class="scope-note">
+    关闭发现会隐藏目录、搜索、反链、卡片、地图和订阅。已开放的文章和附件仍可通过直达链接访问。<span
       v-if="blog && enabled('Feed') && enabled('Discover')"
       >RSS 仍会分发标题和摘要，独立于收录。</span
     >

@@ -141,14 +141,22 @@ try {
     true,
   );
   const box = p.locator(".lantern-panel"),
-    tap = async (text) =>
-      box.getByRole("button", { name: text, exact: true }).click();
+    tap = async (text) => {
+      await box.getByRole("button", { name: text, exact: true }).click();
+      if (text === "完整核对已发布来源")
+        await box
+          .getByRole("dialog")
+          .getByRole("button", { name: "确认执行" })
+          .click();
+    };
   if (!(await box.count()))
     await p
       .locator("[data-topbar-entry='plugin:siyuan-lantern:lantern']")
       .first()
       .click();
   await tap("连接平台");
+  if (await box.getByText("更换平台或重新配对").isVisible())
+    await box.getByText("更换平台或重新配对").click();
   await box.locator("input[type=url]").fill(base);
   await box.getByRole("button", { name: /申请配对/ }).click();
   await box.getByText("检查授权", { exact: true }).waitFor();
@@ -171,6 +179,12 @@ try {
     Reauth: pass,
   });
   await tap("检查授权");
+  await p
+    .locator(".lantern-panel[aria-busy=true]")
+    .waitFor({ state: "detached" });
+  await box.getByRole("button", { name: "批量发布" }).click();
+  if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+    await box.getByText("切换来源", { exact: true }).click();
   await box.locator("select").first().selectOption(book);
   await box.getByLabel("当前文档 ID").fill(doc);
   await box.locator("select").nth(1).selectOption("doc");
@@ -280,7 +294,9 @@ try {
           Observer: { Root: book, Device: Actor, Class },
           Reauth: pass,
         });
-    await tap("选稿与发布");
+    await tap("批量发布");
+    if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+      await box.getByText("切换来源", { exact: true }).click();
     await box.locator("select").first().selectOption(book);
     await box.getByLabel("当前文档 ID").fill(synthetic);
     await box.getByText("知识库 · 同步站", { exact: false }).click();
@@ -300,7 +316,8 @@ try {
       Revision: a.Revision,
     });
     const scan = async () => {
-      await tap("选稿与发布");
+      await tap("任务与同步");
+      await box.getByText("同步管理", { exact: true }).click();
       await tap("完整核对已发布来源");
       await box
         .locator("[role=status]")

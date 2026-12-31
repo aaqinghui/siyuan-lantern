@@ -109,6 +109,7 @@ type Settings struct {
 	AutoBackup, PasswordDefault bool
 }
 type Credentials struct {
+	Trusted                map[string]Session `json:",omitempty"`
 	Claim, Login, Recovery string
 	ClaimUntil, Generation int64
 	Draft                  *Settings
@@ -157,6 +158,8 @@ func (g Grant) manual(doc Doc) bool {
 }
 
 type Device struct {
+	RequestedAt                           int64  `json:",omitempty"`
+	Requested                             string `json:",omitempty"`
 	ID, Name, Proof, Status, Code, Origin string
 	Created, Until, Generation            int64
 	Grants                                map[string]Grant

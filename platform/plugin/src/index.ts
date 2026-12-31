@@ -3,6 +3,7 @@ import { createForScope } from "./new-document.ts";
 import { Client, Sync, hint, uid } from "./client.ts";
 import {
   Source,
+  reduceSource,
   hash,
   ensure,
   mark,
@@ -21,6 +22,14 @@ import {
   type Choice,
   type Preferences,
 } from "./snapshots.ts";
+import {
+  one,
+  collectOne,
+  choices,
+  audience,
+  sameTarget,
+  verifiedCommit,
+} from "./share.ts";
 import "./index.css";
 
 const control = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "") => {
@@ -56,15 +65,28 @@ function checkbox(label: string, selected = false) {
   x.group.prepend(x.input);
   return x;
 }
+const durationText = (hours: number) =>
+  hours % 24 === 0 ? hours / 24 + " 天" : hours + " 小时";
+const deadlineText = (t: number) =>
+  t
+    ? "有效至 " +
+      new Date(t).toLocaleString("zh-CN", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "长期有效";
 const when = (t: number) => (t ? new Date(t).toLocaleString("zh-CN") : "永久");
 const label = (d: Row) =>
   (({ wiki: "知识库", manual: "手册", blog: "博客", share: "分享" }) as Row)[
     d.Kind
   ] +
   " · " +
-  d.Name +
-  " · " +
-  d.ID.slice(0, 7);
+  (d.Kind === "share" && d.Single && d.Pages?.[0]?.Title
+    ? d.Pages[0].Title
+    : d.Name);
 const permitted = (d: Row, r: string) => !!d.Grant?.Rights?.includes(r);
 const stateLabel: Row = {
   done: "已生效",
@@ -138,8 +160,7 @@ export default class Lantern extends Plugin {
   };
   private readonly disconnected = () => {
     if (this.client && this.content) {
-      this.connection();
-      this.status("已离线，仅保留本机未决操作。恢复后请先核对原结果。");
+      this.status("网络暂不可用。已保留当前选择，恢复后请先核对原结果。");
     }
     this.sync?.reset();
   };
@@ -195,28 +216,42 @@ export default class Lantern extends Plugin {
   private busy = false;
   private async safe(fn: Step) {
     if (this.busy || this.lifetime.signal.aborted) return;
+    const opened = this.revision;
     this.busy = true;
     this.clearError();
+    this.root?.setAttribute("aria-busy", "true");
     this.status("正在核对…");
     try {
       await fn();
     } catch (e: any) {
-      if (this.lifetime.signal.aborted) return;
+      if (this.lifetime.signal.aborted || opened !== this.revision) return;
       if (
-        (!e.known &&
-          this.client &&
-          /连接中断|Failed to fetch|NetworkError|超时/.test(e.message)) ||
-        e.status === 401
+        e.status === 401 &&
+        !this.pendingPair &&
+        this.client &&
+        !this.content?.querySelector(".lamp-compose")
       ) {
-        this.content?.replaceChildren();
         this.connection();
       }
       this.showError(
-        e.name === "Error" ? e.message : "来源或网络待核实，请重新检查。",
+        e.status === 403
+          ? "访问被拒绝。请核对后台授权，再刷新原稿。"
+          : e.status === 401
+            ? "连接已失效。请在「连接平台」检查授权或重新配对。"
+            : e.name === "Error"
+              ? e.message
+              : "来源或网络待核实，请重新检查。",
         e.reviewField,
       );
     } finally {
+      this.root?.removeAttribute("aria-busy");
       this.busy = false;
+      if (
+        this.root &&
+        opened !== this.revision &&
+        !this.lifetime.signal.aborted
+      )
+        void this.safe(() => this.startPage());
     }
   }
   private button(text: string, fn: Step, primary = false) {
@@ -293,7 +328,7 @@ export default class Lantern extends Plugin {
       click: () =>
         this.open(
           book ? item.notebookId : item.id,
-          book ? "book" : "tree",
+          book ? "book" : "doc",
           item.notebookId,
         ),
     });
@@ -311,6 +346,9 @@ export default class Lantern extends Plugin {
     this.eventBus.on("sync-fail", this.rescan);
     this.eventBus.on("closed-notebook", this.rescan);
     this.eventBus.on("lock-screen", this.locked);
+    window.addEventListener("focus", this.resumeGrant, {
+      signal: this.lifetime.signal,
+    });
     window.addEventListener("offline", this.disconnected, {
       signal: this.lifetime.signal,
     });
@@ -345,6 +383,10 @@ export default class Lantern extends Plugin {
     this.eventBus.off("open-menu-doctree", this.treeMenu);
     this.removeTopBar("lantern");
     this.modal?.destroy();
+    this.remembered.clear();
+    this.sent.clear();
+    this.sending.clear();
+    this.pendingPair = undefined;
     this.client = undefined;
     this.sync = undefined;
   }
@@ -356,11 +398,13 @@ export default class Lantern extends Plugin {
     this.modal?.destroy();
     this.revision++;
     this.selected = { id, box, kind };
+    this.original = { ...this.selected };
+    this.awaitingGrant = false;
     this.modal = new Dialog({
       title: "灯台 · 发布与分享",
       content: '<div class="lantern-panel"></div>',
-      width: "820px",
-      height: "min(760px, 88vh)",
+      width: "min(680px, 96vw)",
+      height: "min(600px, 88vh)",
       destroyCallback: () => {
         this.cancelPrompt?.();
         clearInterval(this.countdown);
@@ -376,28 +420,754 @@ export default class Lantern extends Plugin {
     this.msg.setAttribute("role", "status");
     this.msg.tabIndex = -1;
     top.append(
-      this.button("选稿与发布", () => this.home()),
+      this.button("分享本文", () => {
+        if (this.original) this.selected = { ...this.original };
+        return this.startPage();
+      }),
+      this.button("批量发布", () => this.home()),
       this.button("任务与同步", () => this.tasks()),
       this.button("连接平台", () => this.connection()),
     );
-    this.root.append(top, control("small", hint), this.msg, main);
+    top.addEventListener("click", (e) => {
+      if (e.target instanceof HTMLButtonElement)
+        for (const item of top.querySelectorAll("button"))
+          item.setAttribute("aria-current", String(item === e.target));
+    });
+    top.firstElementChild?.setAttribute("aria-current", "true");
+    this.root.append(top, this.msg, main);
     this.content = main;
-    void this.safe(() => (this.approved ? this.home() : this.connection()));
+    void this.safe(() => this.startPage());
   }
-  private connection() {
+  private awaitingGrant = false;
+  private readonly resumeGrant = () => {
+    if (
+      !this.awaitingGrant ||
+      this.busy ||
+      !this.root ||
+      !this.content?.querySelector(".lamp-awaiting")
+    )
+      return;
+    this.awaitingGrant = false;
+    void this.safe(async () => {
+      if (this.pendingPair) await this.acceptPair();
+      await this.startPage();
+      if (this.content?.querySelector(".lamp-actions"))
+        this.status("授权已刷新，尚未发布。");
+    });
+  };
+  private async acceptPair() {
+    const c = this.client!;
+    const state = await c.post("pair", {
+      Action: "check",
+      Device: c.device,
+      Proof: c.proof,
+    });
+    ensure(state.Status === "active", "尚未批准，请在后台完成配对。");
+    this.pendingPair = undefined;
+  }
+  private pendingPair?: Row;
+  private original?: Picked;
+  private sending = new Map<
+    string,
+    { id: string; device: string; target: string }
+  >();
+  private sent = new Map<string, Row>();
+  private remembered = new Map<
+    string,
+    { target: string; hours: string; locked: boolean }
+  >();
+  private adminLink(text = "打开管理后台") {
+    const a = control("a", text);
+    a.onclick = () => {
+      this.awaitingGrant = true;
+    };
+    a.href = this.client!.base + "admin/#devices";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  }
+  private reviewLink(label = "管理与撤回") {
+    const a = this.adminLink(label);
+    a.href = this.client!.base + "admin/#review";
+    return a;
+  }
+  private readLink(raw: string) {
+    const url = new URL(raw);
+    ensure(
+      (url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          ["127.0.0.1", "localhost"].includes(url.hostname))) &&
+        !url.username &&
+        !url.password,
+      "网页地址异常，请在后台核对。",
+    );
+    const a = control("a", "查看网页");
+    a.href = url.href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  }
+  private async startPage() {
     this.reset();
-    const panel = this.panel("连接一个发布平台");
+    this.root
+      ?.querySelectorAll("nav button")
+      .forEach((b, n) => b.setAttribute("aria-current", String(n === 0)));
+    const { id, kind } = this.selected,
+      rev = this.revision;
+    if (kind === "book")
+      return this.client && this.approved ? this.home() : this.connection();
+    if (!id) {
+      this.panel("先打开一篇笔记").append(
+        control(
+          "p",
+          "在思源中打开要分享的文档，或从文档树选择「发布与分享」。",
+        ),
+        this.button("选择其他文档", () => this.home()),
+      );
+      this.status("");
+      return;
+    }
+    const doc = await one(this.source, id).catch(() => null);
+    if (rev !== this.revision) return;
+    if (!doc) {
+      this.panel("暂时读不到原稿").append(
+        control("p", "请先保存并打开笔记本，再回来刷新。"),
+        this.button("重新读取", () => this.startPage(), true),
+      );
+      this.status("");
+      return;
+    }
+    this.selected = { kind: "doc", box: doc.box, id };
+    const top = control("header");
+    top.className = "lamp-heading";
+    top.append(
+      control("small", "当前文档　/　仅本文，不含子文档"),
+      control("h2", doc.title || "未命名文档"),
+    );
+    this.content!.append(top);
+    const client = this.client;
+    if (!client) return this.connection(true);
+    if (this.pendingPair) return this.pairPage(this.pendingPair);
+    let s: Row;
+    try {
+      s = await this.online();
+    } catch (e: any) {
+      if (rev !== this.revision) return;
+      const expired = e.status === 401,
+        denied = e.status === 403;
+      const section = this.panel(
+        expired
+          ? "连接已过期或暂停"
+          : denied
+            ? "此设备暂时无权访问"
+            : "暂时连不上管理后台",
+      );
+      section.append(
+        control(
+          "p",
+          expired
+            ? "若后台显示已暂停，请复核后恢复。已过期或已撤销时需重新配对。"
+            : denied
+              ? "请在「同步与设备」检查这台设备的访问权限。"
+              : "已保留原稿和选择。检查网络后重试，不需要重新配对。",
+        ),
+        this.adminLink(),
+        this.button("刷新授权", () => this.startPage(), true),
+      );
+      if (expired)
+        section.append(this.button("重新配对", () => this.connection()));
+      this.status("");
+      return;
+    }
+    if (rev !== this.revision) return;
+    const current = () =>
+      this.revision === rev &&
+      this.selected.id === id &&
+      client === this.client &&
+      !!this.content;
+    const key = client.device + "/" + id;
+    const pending = this.sending.get(key);
+    if (pending) {
+      this.panel("上次发布结果待核实").append(
+        control("p", "请先查询原操作，避免重复生成链接。"),
+        this.button(
+          "核实发布结果",
+          () => this.resolveSend(key, doc, client),
+          true,
+        ),
+        this.reviewLink("查看发布记录"),
+      );
+      this.status("");
+      return;
+    }
+    const { sorted, unavailable, prior, initial, restricted } = choices(s, doc);
+    const previous = this.sent.get(key);
+    if (
+      previous &&
+      !s.CreatedShares &&
+      !sorted.some((d) => d.ID !== "new" && "member" in d)
+    ) {
+      try {
+        const r = await client.call({ Action: "query", ID: previous.ID });
+        if (r.Available) this.priorLink(r.URL);
+        else this.sent.delete(key);
+      } catch {
+        this.sent.delete(key);
+      }
+    } else if (prior && !sorted.some((d) => d.ID === prior.Target))
+      this.priorLink(prior.URL);
+    if (!current()) return;
+    this.status("");
+    const main = control("section");
+    main.className = "lamp-compose";
+    this.content!.append(main);
+    const refresh = this.button("刷新授权", () => this.startPage());
+    const details = control("details");
+    details.append(control("summary", "查看授权范围"));
+    details.append(
+      control(
+        "p",
+        s.Name +
+          " · " +
+          new URL(client.base).host +
+          " · 设备 " +
+          client.device.slice(0, 8) +
+          (s.DeviceUntil ? " · 有效至 " + when(s.DeviceUntil) : ""),
+      ),
+    );
+    for (const d of unavailable)
+      details.append(control("p", d.Name + " · " + d.reason));
+    details.append(this.adminLink("管理授权"));
+    if (!sorted.length) {
+      main.classList.add("lamp-awaiting");
+      const changed = s.Contract.SingleShare && s.Requested !== id;
+      const authorize = this.adminLink("去后台授权");
+      authorize.className = "lamp-primary";
+      const request = this.button(
+        "申请授权这篇文档",
+        async () => {
+          ensure(current(), "已切换文档，请重新打开。");
+          await client.call({
+            Action: "requestShare",
+            Source: id,
+            Root: s.Requested || "",
+          });
+          if (!current()) return;
+          request.replaceWith(authorize);
+          this.status("申请已送达。请到后台核对文档并批准，当前权限未改变。");
+          this.awaitingGrant = true;
+        },
+        true,
+      );
+      main.append(
+        control(
+          "h3",
+          restricted
+            ? "本文不在授权范围内"
+            : unavailable.length
+              ? "目前没有可用的发布权限"
+              : "还没有可用的发布去向",
+        ),
+        control(
+          "p",
+          s.Contract.SingleShare
+            ? changed
+              ? "发送当前文档 ID 到已配对的后台。申请不会更改权限，批准后仅替换新建分享范围，不含子文档。"
+              : "在「同步与设备」核对申请文档后批准。也可在「配置授权」中选单篇范围，粘贴当前文档 ID。"
+            : "在后台「同步与设备」选择「配置授权」→「新建分享」，勾选查看、审阅预览、新建分享。旧版的来源根包含后代，留空允许整个来源域。",
+        ),
+        control("p", "返回后会刷新授权，仍需你亲自发布。"),
+        changed ? request : authorize,
+        this.button("刷新授权", () => this.startPage()),
+        details,
+      );
+      details.open = changed || !s.Contract.SingleShare;
+      details.append(
+        control("p", "当前文档 ID　" + id),
+        this.button("复制文档 ID", async () => {
+          await navigator.clipboard.writeText(id);
+          this.status("已复制文档 ID");
+        }),
+      );
+      return;
+    }
+    const old = this.remembered.get(key);
+    const value =
+      old &&
+      sorted.some((x) => x.ID === old.target) &&
+      !(old.target === "new" && initial !== "new")
+        ? old.target
+        : previous &&
+            this.sent.has(key) &&
+            !s.CreatedShares &&
+            initial === "new"
+          ? ""
+          : initial;
+    const display = (d: Row) =>
+      d.ID === "new"
+        ? "新建独立分享"
+        : (d.member ? "更新 · " : "新增至 ") +
+          d.Name +
+          " · " +
+          (d.Kind === "share"
+            ? d.Protected
+              ? "密码链接"
+              : "持链接可看"
+            : "站点") +
+          (d.member ? " · " + (d.member.Title || doc.title) : "") +
+          (d.URL &&
+          sorted.filter((x) => x.Name === d.Name && x.ID !== "new").length > 1
+            ? " · " + new URL(d.URL).pathname.slice(-7, -1)
+            : "");
+    const selectTarget = select(
+      "发布到",
+      [["", "请选择去向"], ...sorted.map((d) => [d.ID, display(d)])],
+      value,
+    );
+    main.append(selectTarget.group);
+    const options = control("div");
+    main.append(options);
+    const footer = control("div");
+    footer.className = "lamp-actions";
+    main.append(footer);
+    const below = control("div");
+    below.className = "lamp-secondary";
+    below.append(refresh, details);
+    this.content!.append(below);
+    const hrs = field(
+        "有效时长（小时）",
+        old?.hours || String(s.Days * 24),
+        "number",
+      ),
+      pw = field("访问密码", "", "password");
+    const durations = [1, 24, 72, 168, 720];
+    if (!durations.includes(s.Days * 24)) durations.push(s.Days * 24);
+    const period = select(
+      "有效期",
+      [
+        ...durations
+          .sort((a, b) => a - b)
+          .map((h) => [String(h), durationText(h)]),
+        ["custom", "自定义小时"],
+      ],
+      durations.includes(Number(hrs.input.value)) ? hrs.input.value : "custom",
+    );
+    hrs.input.min = "1";
+    hrs.input.max = "87600";
+    const access = select(
+      "谁能看",
+      [
+        ["password", "持有链接和密码的人"],
+        ...(s.PasswordDefault ? [] : [["link", "任何持有链接的人"]]),
+      ],
+      s.PasswordDefault || old?.locked ? "password" : "link",
+    );
+    const remember = () =>
+      this.remembered.set(key, {
+        target: selectTarget.input.value,
+        hours: hrs.input.value,
+        locked: access.input.value === "password",
+      });
+    const draw = () => {
+      options.replaceChildren();
+      footer.replaceChildren();
+      const d: Row | undefined = sorted.find(
+        (x) => x.ID === selectTarget.input.value,
+      );
+      if (!d) {
+        options.append(
+          control("p", "请选择要更新的去向。另建分享会生成新的独立链接。"),
+        );
+        return;
+      }
+      const fresh = d.ID === "new",
+        locked = access.input.value === "password";
+      if (fresh) {
+        options.append(access.group);
+        if (locked) {
+          pw.input.placeholder = "至少 6 位，请与链接分开交付";
+          options.append(pw.group);
+        }
+        options.append(
+          period.group,
+          ...(period.input.value === "custom" ? [hrs.group] : []),
+          control("p", "固定快照 · 修改原文不会改变已分享的内容。"),
+        );
+      } else {
+        options.append(
+          control(
+            "p",
+            audience(d) +
+              " · " +
+              (d.member ? "保留原链接" : "新增本文") +
+              (d.Deadline ? " · " + deadlineText(d.Deadline) : ""),
+          ),
+        );
+        if (d.member?.URL) options.append(this.readLink(d.member.URL));
+      }
+      const publish = this.button(
+        fresh
+          ? locked
+            ? "创建密码链接"
+            : "预览分享"
+          : d.member
+            ? "更新原链接"
+            : "预览并发布",
+        async () => {
+          remember();
+          const target = d.ID;
+          const intent: Row = { Target: target, Kind: "doc", Root: id };
+          if (fresh) {
+            const duration = hrs.input.valueAsNumber;
+            if (!Number.isInteger(duration) || duration < 1 || duration > 87600)
+              needsAttention(hrs.input, "请输入 1 至 87600 的整数小时。");
+            if (locked && pw.input.value.length < 6)
+              needsAttention(pw.input, "访问密码至少 6 位。");
+            Object.assign(intent, {
+              Password: locked ? pw.input.value : "",
+              Duration: duration * 3600000,
+              Follow: false,
+              Single: true,
+            });
+          }
+          const op = uid();
+          let task: Row | undefined;
+          const verify = () => current() && selectTarget.input.value === target;
+          const lock = (b: boolean) => {
+            for (const el of main.querySelectorAll<HTMLInputElement>(
+              "input,select,button",
+            ))
+              el.disabled = b;
+          };
+          lock(true);
+          try {
+            const checked = await collectOne(this.source, doc, d);
+            const snapshot = await client.snapshot();
+            sameTarget(d, snapshot, doc);
+            ensure(
+              verify() && (!fresh || snapshot.New.Epoch === s.New.Epoch),
+              "原稿或权限已变化，请刷新后重试。",
+            );
+            task = await client.stage(intent, [checked.page], op, (t) =>
+              this.status(t),
+            );
+            ensure(
+              task.State === "review" &&
+                task.Pages?.length === 1 &&
+                task.Pages[0].Source === id,
+              "预览未完成，请检查原任务。",
+            );
+            const page = task.Pages[0];
+            const stop = async () => {
+              let out: Row;
+              try {
+                out = await client.call({ Action: "cancel", ID: op });
+              } catch (err) {
+                this.sending.set(key, {
+                  id: op,
+                  device: client.device,
+                  target,
+                });
+                if (verify()) await this.startPage();
+                return false;
+              }
+              if (out.State === "cancelled") {
+                this.sending.delete(key);
+                if (verify()) this.status("已取消，本次未发布。");
+                return true;
+              }
+              if (["done", "unchanged"].includes(out.State)) {
+                this.completed(key, doc, out, verify());
+                if (verify())
+                  this.status("后台已处理此稿，无法取消。请核对发布结果。");
+                return false;
+              }
+              this.sending.set(key, { id: op, device: client.device, target });
+              if (verify()) await this.startPage();
+              return false;
+            };
+            if (!verify()) {
+              await stop();
+              return;
+            }
+            const submit = async () => {
+              if (!verify()) return;
+              this.sending.set(key, { id: op, device: client.device, target });
+              try {
+                const out = await verifiedCommit(
+                  client,
+                  this.source,
+                  doc,
+                  d,
+                  task!,
+                  checked.page.ReviewStamp!,
+                  verify,
+                );
+                this.completed(key, doc, out, verify());
+              } catch (e: any) {
+                if (!client.uncertain.has(op) && e.known !== false) {
+                  this.sending.delete(key);
+                  throw e;
+                }
+                if (verify()) await this.startPage();
+              }
+            };
+            if (page.Review) {
+              main.hidden = below.hidden = true;
+              const review = this.panel("需要作者复核");
+              review.append(
+                control(
+                  "p",
+                  "此稿曾撤回或受限，预览已送达后台。请核对范围，在发布记录批准或取消候选。",
+                ),
+                this.reviewLink("打开发布记录"),
+                this.button("核实复核结果", async () => {
+                  const result = await client.call({ Action: "query", ID: op });
+                  if (["done", "unchanged"].includes(result.State))
+                    return this.completed(key, doc, result, verify());
+                  if (result.State === "review") {
+                    this.status("正在等待作者复核，尚未发布。");
+                    return;
+                  }
+                  if (verify()) {
+                    await this.startPage();
+                    this.status(
+                      stateLabel[result.State] || "请在后台核实原操作。",
+                    );
+                  }
+                }),
+                this.button("取消候选", async () => {
+                  if (await stop()) {
+                    review.remove();
+                    main.hidden = below.hidden = false;
+                  }
+                }),
+              );
+              this.status("");
+              return;
+            }
+            const reasons = [...checked.warnings];
+            if (fresh && !locked)
+              reasons.push("任何持有链接的人都能阅读和转发。");
+            if (!fresh && !d.member)
+              reasons.push("将在此处新增本文，沿用现有访问设置。");
+            if (!fresh && d.member && !d.member.URL && d.Status === "live")
+              reasons.push("这次更新会重新开放本文。");
+            if (page.FileChanges?.length || checked.page.Files.length)
+              reasons.push("请核对附件和图片，下载后无法召回。");
+            if (checked.risky)
+              reasons.push("本文含引用、嵌入或复杂格式，请检查实际显示。");
+            if (["移动", "调整顺序"].includes(page.Change))
+              reasons.push("目录位置发生变化。");
+            if (reasons.length) {
+              main.hidden = true;
+              below.hidden = true;
+              const review = this.panel(
+                fresh ? "确认分享范围" : "确认本次变化",
+              );
+              review.classList.add("lamp-preview");
+              if (page.Title !== doc.title)
+                review.append(control("h4", "网页标题 · " + page.Title));
+              review.append(
+                control(
+                  "p",
+                  display(d) +
+                    " · " +
+                    (fresh
+                      ? (locked ? "密码访问" : "持有链接即可阅读") +
+                        " · " +
+                        durationText(hrs.input.valueAsNumber)
+                      : audience(d)),
+                ),
+              );
+              for (const reason of reasons) review.append(control("p", reason));
+              const frame = control("iframe");
+              frame.title = "读者预览";
+              frame.setAttribute("sandbox", "");
+              frame.srcdoc =
+                '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src data:; style-src &#39;unsafe-inline&#39;"><style>body{font:15px/1.7 system-ui;overflow-wrap:anywhere;padding:6px;color:#24332f;background:#fff}img{max-width:100%}</style>' +
+                page.Preview;
+              const back = async () => {
+                if (!(await stop())) return;
+                review.remove();
+                main.hidden = below.hidden = false;
+              };
+              review.append(
+                frame,
+                this.button("返回修改", back),
+                this.button(
+                  fresh && !locked ? "创建分享链接" : "确认发布",
+                  submit,
+                  true,
+                ),
+              );
+              this.status("");
+            } else await submit();
+          } catch (e: any) {
+            if (!this.sending.has(key) && client.uncertain.has(op)) {
+              this.sending.set(key, { id: op, device: client.device, target });
+              if (current()) await this.startPage();
+              return;
+            }
+            throw e;
+          } finally {
+            lock(false);
+          }
+        },
+        true,
+      );
+      footer.append(
+        control("small", s.Name + " · " + new URL(client.base).host),
+        publish,
+      );
+    };
+    period.input.onchange = () => {
+      if (period.input.value !== "custom") hrs.input.value = period.input.value;
+      remember();
+      draw();
+      if (period.input.value === "custom") hrs.input.focus();
+      else period.input.focus();
+    };
+    selectTarget.input.onchange = access.input.onchange = () => {
+      remember();
+      draw();
+    };
+    hrs.input.oninput = remember;
+    draw();
+  }
+  private priorLink(url: string) {
+    const box = control("div");
+    box.className = "lamp-prior";
+    box.append(
+      control("span", "已有分享 · 更新需原链接授权"),
+      this.readLink(url),
+    );
+    this.content!.append(box);
+  }
+  private async resolveSend(key: string, doc: Local, c: Client) {
+    const revision = this.revision;
+    const op = this.sending.get(key);
+    ensure(op);
+    const out = await c
+      .call({ Action: "query", ID: op.id })
+      .catch((err: any) => {
+        if (err.status === 404) return { State: "missing" };
+        throw err;
+      });
+    if (revision !== this.revision) return;
+    if (["review", "ready", "missing", "conflict"].includes(out.State)) {
+      const cancelled = await c.call({ Action: "cancel", ID: op.id });
+      if (["done", "unchanged"].includes(cancelled.State))
+        return this.completed(key, doc, cancelled, revision === this.revision);
+      ensure(
+        ["cancelled", "blocked", "conflict"].includes(cancelled.State),
+        "原任务仍待核实，请先到后台查看。",
+      );
+      this.sending.delete(key);
+      if (revision !== this.revision) return;
+      await this.startPage();
+      this.status(
+        cancelled.State === "cancelled"
+          ? "已取消，本次未发布。"
+          : "任务已变化，请在后台核实结果。",
+      );
+      return;
+    }
+    this.completed(key, doc, out, true);
+  }
+  private completed(key: string, doc: Local, out: Row, visible: boolean) {
+    this.sending.delete(key);
+    ensure(
+      ["done", "unchanged"].includes(out.State),
+      "原任务未生效，请核对授权后再试。",
+    );
+    this.sent.set(key, out);
+    this.remembered.delete(key);
+    if (!visible) return;
+    this.reset();
+    const result = this.panel(
+      out.Available
+        ? out.State === "unchanged"
+          ? "内容没有变化"
+          : "发布成功"
+        : "已提交，当前未开放",
+    );
+    result.className = "lamp-success";
+    result.append(control("h2", doc.title));
+    this.result(result, out);
+    if (!out.Available)
+      result.append(
+        control("p", "草拟站点请到后台核对并启用。"),
+        this.adminLink(),
+      );
+    result.append(
+      this.button("返回原稿", () => this.startPage()),
+      this.reviewLink(),
+    );
+    this.status("");
+  }
+  private pairPage(r: Row) {
+    const c = this.client!;
+    const box = this.panel("在后台批准这台设备");
+    box.classList.add("lamp-awaiting");
+    const approve = this.adminLink("打开同步与设备");
+    approve.className = "lamp-primary";
+    box.append(
+      control("p", r.Platform + " · " + new URL(c.base).host + " · " + r.Name),
+      control("strong", "配对码 " + r.Code),
+      this.button("复制配对码", async () => {
+        await navigator.clipboard.writeText(r.Code);
+        this.status("已复制本次配对码。");
+      }),
+      control(
+        "p",
+        "请在「同步与设备」输入此码，" +
+          when(r.Until) +
+          " 前有效。批准后回到这里，不会自动发布。",
+      ),
+      approve,
+      this.button("检查授权", async () => {
+        await this.acceptPair();
+        await this.startPage();
+        if (this.content?.querySelector(".lamp-actions"))
+          this.status("已获得授权，尚未发布。");
+      }),
+      this.button("更换连接", () => this.connection()),
+    );
+    if (r.requested) {
+      const info = control("details");
+      info.append(
+        control("summary", "核对授权文档"),
+        control("p", r.requested),
+      );
+      box.append(info);
+    }
+    this.status("");
+  }
+  private connection(inline = false) {
+    if (!inline) this.reset();
+    const panel = this.panel(this.approved ? "当前连接" : "连接灯台");
+    panel.classList.add("lamp-connection");
     const address = field("管理地址", this.client?.base || this.pref, "url"),
       name = field("设备名称", "思源桌面");
-    panel.append(
+    const settings = control("details");
+    settings.append(control("summary", "更换平台或重新配对"));
+    const form = this.approved ? settings : panel;
+    if (this.client && this.approved) {
+      panel.append(
+        control("p", new URL(this.client.base).host + " · 已配对"),
+        this.adminLink("管理这台设备"),
+      );
+    }
+    form.append(
       address.group,
       name.group,
       control(
         "p",
-        "请确认地址属于你的平台。配对证明仅保存在当前会话中，重启或重新绑定需重新审批。",
+        "填写自己的灯台网址。仅发送设备名称和本文 ID 用于授权，正文将在你发布时送出。",
       ),
     );
-    if (this.client) {
+    if (this.client && this.client.device) {
       const session = this.client;
       for (const ID of session.uncertain) {
         panel.append(
@@ -423,10 +1193,10 @@ export default class Lantern extends Plugin {
             (this.client.last ? when(this.client.last) : "尚未核验") +
             " · 结果未知时请先核实，勿再次创建链接。",
         ),
-        this.button("检查授权与原任务", () => this.home(), true),
+        this.button("检查授权与原任务", () => this.startPage(), true),
       );
     }
-    panel.append(
+    form.append(
       this.button(
         this.client ? "重新申请配对" : "申请配对",
         async () => {
@@ -439,7 +1209,11 @@ export default class Lantern extends Plugin {
             address.input.value,
             AbortSignal.any([this.lifetime.signal, this.binding.signal]),
           ));
-          const r = await c.pair(name.input.value.trim());
+          this.pendingPair = undefined;
+          const r = await c.pair(
+            name.input.value.trim(),
+            this.selected.kind === "doc" ? this.selected.id : "",
+          );
           this.pref = c.base;
           try {
             await this.saveData("preferences.json", {
@@ -450,33 +1224,23 @@ export default class Lantern extends Plugin {
             panel.append(control("p", "偏好保存失败，下次请重新填写地址。"));
           }
           this.reset();
-          const next = this.panel("核对 " + r.Platform);
-          next.append(
-            control(
-              "p",
-              c.base +
-                " · " +
-                name.input.value +
-                " · " +
-                when(r.Until) +
-                " 前有效",
-            ),
-            control("strong", "配对码 " + r.Code),
-            control(
-              "p",
-              "请在独立后台「同步与设备」批准本次配对并设置授权，再检查结果。",
-            ),
-            this.button("检查授权", () => this.home(), true),
-          );
+          this.pendingPair = {
+            ...r,
+            Name: name.input.value.trim(),
+            requested: this.selected.kind === "doc" ? this.selected.id : "",
+          };
+          this.pairPage(this.pendingPair);
         },
         true,
       ),
     );
+    if (this.approved) panel.append(settings);
+    this.status("");
   }
   private async online() {
     const c = this.client;
     ensure(c, "请先连接发布平台。");
-    const s = await c.reconcile();
+    const s = await c.snapshot();
     ensure(c === this.client);
     if (!this.approved) {
       this.approved = true;
@@ -493,6 +1257,9 @@ export default class Lantern extends Plugin {
   }
   private async home() {
     this.reset();
+    this.root
+      ?.querySelectorAll("nav button")
+      .forEach((b, n) => b.setAttribute("aria-current", String(n === 1)));
     if (!this.client) return this.connection();
     const state = await this.online(),
       books = await this.source.books();
@@ -522,25 +1289,55 @@ export default class Lantern extends Plugin {
       ],
       x.kind,
     );
-    const panel = this.panel("1　选择来源");
+    const panel = this.panel("批量与多处发布");
+    panel.className = "lamp-batch";
+    const sourceLabel = control("strong");
+    let generation = 0;
+    const updateSource = async () => {
+      const n = ++generation;
+      if (scope.input.value === "book") {
+        sourceLabel.textContent =
+          box.input.selectedOptions[0]?.textContent || "请选择笔记本";
+        return;
+      }
+      sourceLabel.textContent = "请核对来源文档";
+      const doc = await one(this.source, id.input.value.trim()).catch(
+        () => null,
+      );
+      if (n === generation && doc && doc.box === box.input.value)
+        sourceLabel.textContent = doc.title;
+    };
+    const change = control("details");
+    change.className = "lamp-change-source";
+    change.open = missing || !x.id;
+    change.append(control("summary", "切换来源"), box.group, id.group);
+    box.input.onchange =
+      id.input.onchange =
+      scope.input.onchange =
+        () => void updateSource();
+    panel.append(sourceLabel, change);
+    await updateSource();
     panel.append(
-      box.group,
-      id.group,
       scope.group,
       control(
         "p",
-        "一次最多提交 2,000 篇，请按子树分批选择。检查会先关闭已可靠确认失权的同步副本，包括未勾选项。读取失败不会推断删除。",
+        "批量发布最多 2,000 篇。选择子文档或整本时，请逐篇确认范围。",
       ),
     );
-    const targets = this.panel("2　选择去向");
+    const targets = this.panel("选择去向");
+    targets.className = "lamp-targets";
     const choices: { input: HTMLInputElement; d: Row }[] = [];
     if (
+      !state.New?.Members?.length &&
       state.New?.Rights?.includes("create") &&
       state.New.Rights.includes("preview") &&
       state.New.Rights.includes("view")
     ) {
       const opt = checkbox("新建独立分享 · 无需建站");
       targets.append(opt.group);
+      opt.input.onchange = () => {
+        share.open = opt.input.checked;
+      };
       choices.push({
         input: opt.input,
         d: { ID: "new", Name: "新建独立分享" },
@@ -559,15 +1356,25 @@ export default class Lantern extends Plugin {
         ["live", "draft"].includes(d.Status);
       const opt = checkbox(
         label(d) +
-          (member
-            ? " · v" + member.Version + " · " + when(member.Updated)
-            : "") +
+          (member ? " · 更新本文" : "") +
           (d.Kind === "share"
-            ? " · " + (d.Protected ? "密码" : "公开") + " · " + when(d.Deadline)
+            ? (d.Protected ? " · 密码访问" : " · 持链接可看") +
+              (d.Follow ? " · 跟随来源" : " · 固定快照")
             : d.Status === "draft"
               ? " · 草拟"
               : ""),
       );
+      opt.group.dataset.destination = d.ID;
+      if (
+        state.Dest.filter((item: Row) => label(item) === label(d)).length > 1 &&
+        d.URL
+      ) {
+        const address = control(
+          "small",
+          new URL(d.URL).host + new URL(d.URL).pathname,
+        );
+        opt.group.append(address);
+      }
       opt.input.disabled = !can;
       targets.append(opt.group);
       if (can) choices.push({ input: opt.input, d });
@@ -576,11 +1383,11 @@ export default class Lantern extends Plugin {
       targets.append(
         control(
           "p",
-          "本设备获准范围内暂无记录。请在后台授予查看、预览及相应发布权。",
+          "单篇授权请用「分享本文」。批量或多处发布需在后台单独授权。",
         ),
       );
     const share = control("details");
-    share.open = true;
+    share.open = false;
     share.append(control("summary", "新分享设置 · 仅新建时使用"));
     const password = field(
         state.PasswordDefault
@@ -652,32 +1459,44 @@ export default class Lantern extends Plugin {
         },
         true,
       ),
-      this.button("完整核对已发布来源", async () => {
-        await this.sync?.run();
-        const current = await this.online();
-        this.content?.querySelector(".lamp-differences")?.remove();
-        const detail = control("section");
-        detail.className = "lamp-differences";
-        detail.append(control("h3", "逐处核对结果"));
-        this.showComparisons(current, detail, true);
-        targets.after(detail);
-        const heading = detail.querySelector("h3");
-        if (heading) {
-          heading.tabIndex = -1;
-          heading.focus({ preventScroll: true });
-        }
-        detail.scrollIntoView({ block: "start" });
-        this.status(this.sync!.status + " · 无法证明新建时保持待审。");
-      }),
     );
-    this.status(
-      missing
-        ? "当前文档待核实。可重新选稿，或点「完整核对已发布来源」核查原任务。"
-        : "已核对 · " + state.Name + " · " + when(state.Now),
-    );
+    this.status(missing ? "原文档不可用，请切换来源。" : "");
+  }
+  private async fullReview(anchor: HTMLElement) {
+    if (
+      !(await this.confirmAction(
+        "将核对已授权的同步范围，可能更新已批准内容，或关闭已证实失权的同步副本。固定快照不受影响。",
+      ))
+    )
+      return;
+    await this.sync?.run();
+    const current = await this.online();
+    this.content?.querySelector(".lamp-differences")?.remove();
+    const detail = control("section");
+    detail.className = "lamp-differences";
+    const heading = control("h3", "逐处核对结果");
+    detail.append(heading);
+    this.showComparisons(current, detail, true);
+    anchor.after(detail);
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: "start" });
+    this.status(this.syncSummary());
+  }
+  private syncSummary() {
+    const sync = this.sync;
+    if (!sync?.status.startsWith("核对完成"))
+      return sync?.status || "尚未核对来源。";
+    const count = sync.pending.length + sync.issues.length;
+    return count
+      ? "核对完成 · " + count + " 项需要处理"
+      : sync.queue.size
+        ? "核对完成 · " + sync.queue.size + " 项等待稳定"
+        : sync.comparisons.length
+          ? "核对完成 · 发现 " + sync.comparisons.length + " 处变化"
+          : "核对完成，暂无待处理事项。";
   }
   private async scan(targets: Row[], settings: Row, only?: string) {
-    await this.sync?.run();
     const s = await this.online(),
       { id, box, kind } = this.selected;
     if (!only && kind === "tree") {
@@ -713,7 +1532,7 @@ export default class Lantern extends Plugin {
     panel.append(
       control(
         "p",
-        "每次最多 2,000 篇。列表按来源索引排列，可能与思源自定义顺序不同。可调整同级序号，数字较小的在前，站点指定顺序优先。未选父页不会进入目录。普通备注可能随正文发布，编辑前请暂停并确认。",
+        "只发布勾选的文档。请检查标题、顺序和正文中的个人备注。站点指定顺序优先。",
       ),
     );
     const selected: {
@@ -818,15 +1637,15 @@ export default class Lantern extends Plugin {
           const row = byID.get(k);
           ensure(row);
           const attr = await this.source.attrs(k);
-          flags.set(
-            k,
-            await this.sync!.verify(
-              s,
-              row,
-              attr,
-              mark(attr) === "clear" ? await this.source.raw(k) : undefined,
-            ),
-          );
+          let allowed = mark(attr) === "clear";
+          if (allowed) {
+            try {
+              reduceSource(await this.source.raw(k));
+            } catch {
+              allowed = false;
+            }
+          }
+          flags.set(k, allowed);
         }
         if ([...d.ancestors, d.id].some((k) => flags.get(k) === false)) {
           panel.append(
@@ -834,12 +1653,15 @@ export default class Lantern extends Plugin {
           );
           continue;
         }
+        const parent = byID.get(d.ancestors.at(-1)!)?.title;
         const pick = checkbox(
-          d.title + " · " + d.id,
+          d.title + (parent ? " · " + parent : ""),
           only ? only === d.id : true,
         );
         const line = control("div");
         line.className = "lamp-source-line";
+        line.dataset.source = d.id;
+        pick.input.title = d.id;
         const order = field("同级序号", String(d.order + 1), "number");
         order.input.min = "1";
         order.input.max = "1000000";
@@ -1509,19 +2331,29 @@ export default class Lantern extends Plugin {
           (r.State === "done" && !r.Available ? " · 当前未开放" : ""),
       ),
     );
-    if (r.Available && r.URL)
+    if (r.Available && r.URL) {
+      const url = control("input");
+      url.type = "text";
+      url.readOnly = true;
+      url.value = r.URL;
+      url.className = "lamp-url";
+      url.setAttribute("aria-label", "分享链接");
+      url.onclick = () => url.select();
       box.append(
-        control(
-          "p",
-          r.URL +
-            " · " +
-            (r.Deadline ? "截止 " + when(r.Deadline) : "无时间截止"),
+        ...(box.classList.contains("lamp-record")
+          ? []
+          : [url, control("p", deadlineText(r.Deadline))]),
+        this.readLink(r.URL),
+        this.button(
+          "复制链接",
+          async () => {
+            await navigator.clipboard.writeText(r.URL);
+            this.status("已复制链接，不含密码。");
+          },
+          box.classList.contains("lamp-success"),
         ),
-        this.button("复制链接", async () => {
-          await navigator.clipboard.writeText(r.URL);
-          this.status("已复制链接，不含密码。");
-        }),
       );
+    }
   }
   private paginate<T>(
     parent: HTMLElement,
@@ -1631,12 +2463,25 @@ export default class Lantern extends Plugin {
     if (!this.client) return this.connection();
     const c = this.client,
       s = await this.online();
-    const todo = this.panel("原操作与待处理");
+    const syncPanel = control("details");
+    syncPanel.className = "lamp-sync-options";
+    syncPanel.append(
+      control("summary", "同步管理"),
+      control("p", this.sync!.status),
+      control(
+        "p",
+        "核对会推进自动更新，并可能关闭已确认失权的同步副本。固定快照不受影响。",
+      ),
+      this.button("完整核对已发布来源", () => this.fullReview(syncPanel)),
+    );
+    this.content!.append(syncPanel);
+    const todo = this.panel("待处理与发布记录");
+    todo.classList.add("lamp-history");
     for (const o of s.Operations.filter(
       (op: Row) => op.State === "requested",
     )) {
       todo.append(
-        control("p", "作者请求重新核对 · " + o.Sources.join("、")),
+        control("p", "作者请求重新核对已发布的原文"),
         this.button("回到此文检查", async () => {
           this.selected = { id: o.Sources[0], kind: "doc", box: "" };
           await this.home();
@@ -1700,7 +2545,7 @@ export default class Lantern extends Plugin {
         const text = control("div");
         text.append(
           control("strong", index + 1 + " · " + item.source.title),
-          control("small", label(dest) + " · " + item.source.id),
+          control("small", label(dest)),
           control("p", item.reason || "需要逐篇核对"),
         );
         row.append(
@@ -1769,15 +2614,29 @@ export default class Lantern extends Plugin {
         const r = await c.call({ Action: "query", ID });
         if (r.State === "group") continue;
         const item = control("div");
+        item.className = "lamp-record";
+        const history = c.record.get(ID);
+        const destination = s.Dest.find((a: Row) => a.ID === r.Target);
+        const title =
+          history?.title ||
+          (destination?.Single ? destination.Pages?.[0]?.Title : "");
         item.append(
           control(
             "strong",
-            ID.slice(0, 8) +
-              " · " +
-              (s.Dest.find((a: Row) => a.ID === r.Target)?.Name || "本次操作"),
+            [
+              history?.change ||
+                (r.Action === "begin" ? "发布任务" : "操作记录"),
+              title || destination?.Name || "独立分享",
+            ].join(" · "),
           ),
         );
         this.result(item, r);
+        const meta = control("details");
+        meta.append(
+          control("summary", "任务详情"),
+          control("small", "操作号 " + ID),
+        );
+        item.append(meta);
         if (["ready", "review", "conflict"].includes(r.State))
           item.append(
             this.button("按原号取消", async () => {
@@ -1792,6 +2651,7 @@ export default class Lantern extends Plugin {
     }
     for (const d of s.Dest as Row[]) {
       const section = this.panel(label(d));
+      section.classList.add("lamp-management");
       section.append(
         control(
           "p",
@@ -1826,7 +2686,8 @@ export default class Lantern extends Plugin {
         section.append(
           control(
             "p",
-            sc.Root +
+            (d.Pages.find((p: Row) => p.Source === sc.Root)?.Title ||
+              "此范围") +
               " · " +
               (
                 {
@@ -2052,6 +2913,6 @@ export default class Lantern extends Plugin {
           }),
         );
     }
-    this.status(this.sync!.status + " · 无法证明新建时保持待审。");
+    this.status(this.syncSummary());
   }
 }

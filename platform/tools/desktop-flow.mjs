@@ -61,7 +61,9 @@ export async function scenarios({
       Reauth: pass,
     });
   async function select(id, kind, labels) {
-    await tap("选稿与发布");
+    await tap("批量发布");
+    if (!(await box.locator(".lamp-change-source").evaluate((el) => el.open)))
+      await box.getByText("切换来源", { exact: true }).click();
     await box.locator("select").first().selectOption(book);
     await box.getByLabel("当前文档 ID").fill(id);
     await box.locator("select").nth(1).selectOption(kind);
@@ -79,7 +81,8 @@ export async function scenarios({
         .locator("[data-topbar-entry='plugin:siyuan-lantern:lantern']")
         .first()
         .click();
-    await tap("选稿与发布");
+    await tap("任务与同步");
+    await box.getByText("同步管理", { exact: true }).click();
     await tap("完整核对已发布来源");
     await box
       .locator("[role=status]")
@@ -89,9 +92,7 @@ export async function scenarios({
   };
   await select(doc, "tree", ["新稿甲站", "新稿乙站"]);
   const sibling = box.locator(".lamp-source-line").nth(1);
-  const currentID = (
-    await sibling.locator("label.lamp-check").innerText()
-  ).match(/\d{14}-[a-z0-9]{7}$/)?.[0];
+  const currentID = await sibling.getAttribute("data-source");
   assert(currentID && currentID !== doc);
   await sibling.locator("input[type=number]").fill("173");
   await tap("生成各处读者预览");

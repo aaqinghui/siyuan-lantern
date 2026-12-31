@@ -4,9 +4,16 @@ export const data = ref<Row>(),
   notice = ref(""),
   error = ref(""),
   loading = ref(true),
+  offline = ref(false),
   busy = ref(false),
   recovery = ref(""),
-  page = ref(location.hash === "#review" ? "发布记录" : "概览"),
+  page = ref(
+    location.hash === "#devices"
+      ? "同步与设备"
+      : location.hash === "#review"
+        ? "发布记录"
+        : "概览",
+  ),
   target = ref(""),
   filter = ref(""),
   pending = ref(""),
@@ -127,6 +134,49 @@ export function go(tab: string, id = "", keyword = "") {
   reports.value = [];
   window.scrollTo(0, 0);
 }
+// Only admin snapshots contain these URLs. Never infer or build hidden reader addresses.
+export const shareTitle = (d: Row) =>
+  d.Kind === "share" ? d.Pages[0]?.Title || d.Note || d.Name : d.Name;
+export const shareAccess = (d: Row) =>
+  d.Status !== "live" || !d.URL
+    ? d.NeedsPassword
+      ? "需重设密码"
+      : "无法访问"
+    : d.Protected
+      ? "需要密码"
+      : "知道链接的人可读";
+export function linkTail(d: Row) {
+  if (!d.URL || d.Status !== "live" || d.Kind !== "share") return "";
+  const path = (x: Row) =>
+    String(x.URL || "")
+      .replace(/\/+$/, "")
+      .split("/")
+      .at(-1) || "";
+  const value = path(d);
+  let size = 6;
+  while (
+    size < value.length &&
+    shares.value.some(
+      (x) => x.ID !== d.ID && path(x).endsWith(value.slice(-size)),
+    )
+  )
+    size++;
+  return value ? "链接尾码 " + value.slice(-size) : "";
+}
+export function grantLabel(d: Row) {
+  if (!d) return "去向已变化，请刷新";
+  return d.Kind === "share"
+    ? [
+        shareTitle(d),
+        d.Pages.length > 1 ? d.Pages.length + " 篇" : "",
+        shareAccess(d),
+        linkTail(d) || states[d.Status],
+        d.Note,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : [d.Name, kinds[d.Kind], d.URL].filter(Boolean).join(" · ");
+}
 export const dialog = ref<HTMLDialogElement>(),
   question = ref(""),
   reauth = ref(false),
@@ -146,6 +196,21 @@ export function finish(ok: boolean) {
   resolve(ok ? answer.value : null);
   answer.value = "";
 }
+let refreshID = 0;
+export function clearSession() {
+  refreshID++;
+  data.value = undefined;
+  offline.value = false;
+  preview.value = undefined;
+  recovery.value = "";
+  reports.value = [];
+  notice.value = "";
+  pending.value = "";
+  answer.value = "";
+  question.value = "";
+  clearCopy();
+  if (dialog.value?.open) finish(false);
+}
 export async function post(r: Row, identity = false): Promise<Row> {
   let response: Response;
   try {
@@ -161,6 +226,7 @@ export async function post(r: Row, identity = false): Promise<Row> {
       },
     );
   } catch {
+    if (identity) throw Error("连接中断，请稍后再试。");
     throw Error(
       "连接中断，结果待核实。请先查原操作，未完成的撤回仍有可读风险。",
     );
@@ -169,7 +235,29 @@ export async function post(r: Row, identity = false): Promise<Row> {
     .json()
     .catch(() => ({ Message: "平台响应异常，请检查服务后重新核实。" }));
   if (!response.ok || out.Message) {
-    if (response.status === 401 && !r.Reauth) data.value = undefined;
+    if (response.status === 401 && !identity && r.Reauth) {
+      // A 401 covers two failures. Probe exactly once and never replay the write.
+      let message = "本次登录口令不正确，请重新核对。";
+      try {
+        await post({ Action: "snapshot" });
+      } catch (err: any) {
+        if (err.status === 401) {
+          clearSession();
+          message = "登录已失效，请重新登录。原操作未执行。";
+        } else {
+          message = "无法确认登录状态。请检查网络并刷新状态，原操作未执行。";
+          offline.value = true;
+        }
+      }
+      throw Object.assign(Error(message), { known: true, status: 401 });
+    }
+    if (
+      response.status === 401 &&
+      !r.Reauth &&
+      !identity &&
+      r.Action !== "snapshot"
+    )
+      clearSession();
     throw Object.assign(Error(out.Message), {
       known: response.status < 500,
       status: response.status,
@@ -178,14 +266,24 @@ export async function post(r: Row, identity = false): Promise<Row> {
   return out;
 }
 export async function refresh() {
+  const id = ++refreshID;
   try {
     const s = await post({ Action: "snapshot" });
+    if (id !== refreshID) return;
+    offline.value = false;
     data.value = s;
     error.value = "";
     if (target.value && !current.value) target.value = "";
   } catch (e: any) {
-    data.value = undefined;
-    error.value = loading.value && e.status === 401 ? "" : e.message;
+    if (id !== refreshID) return;
+    offline.value = e.status !== 401;
+    if (!offline.value) clearSession();
+    error.value =
+      loading.value && e.status === 401
+        ? ""
+        : offline.value
+          ? "无法刷新状态，已保留当前会话。请检查网络后重试。"
+          : e.message;
   } finally {
     loading.value = false;
   }
@@ -226,6 +324,12 @@ export async function act(
         pending.value = r.ID;
       throw e;
     }
+    if (r.Action === "reset" && res.Recovery) {
+      clearSession();
+      recovery.value = res.Recovery;
+      after?.(res);
+      return;
+    }
     if (res.Recovery) recovery.value = res.Recovery;
     if (res.Effects) reports.value = res.Effects;
     notice.value =
@@ -242,12 +346,29 @@ export async function checkPending() {
     if (!["ready", "review"].includes(r.State)) pending.value = "";
   });
 }
+export const copyMessage = ref(""),
+  copyFailed = ref(false);
+let copyID = 0;
+export function clearCopy() {
+  copyID++;
+  copyMessage.value = "";
+  copyFailed.value = false;
+}
 export async function copy(value: string) {
+  clearCopy();
+  const id = copyID;
   try {
     await navigator.clipboard.writeText(value);
-    notice.value = "已复制，不含访问密码";
+    if (id !== copyID) return;
+    copyMessage.value = "已复制，不含访问密码";
+    window.setTimeout(() => {
+      if (id === copyID) clearCopy();
+    }, 3600);
   } catch {
-    error.value = "复制失败，请选中文本手动复制。";
+    if (id === copyID) {
+      copyFailed.value = true;
+      copyMessage.value = "复制失败，请选中文本手动复制。";
+    }
   }
 }
 export function frame(markup: string) {

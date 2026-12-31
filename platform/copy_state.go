@@ -24,6 +24,7 @@ func copyDoc(d Doc) Doc {
 }
 func copyState(s *State) *State {
 	n := *s
+	n.Auth.Trusted = maps.Clone(s.Auth.Trusted)
 	if s.Auth.Draft != nil {
 		draft := *s.Auth.Draft
 		n.Auth.Draft = &draft

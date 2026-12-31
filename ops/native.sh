@@ -11,7 +11,7 @@ esac
 test "$1" = "$arch"
 root=$(mktemp -d "${RUNNER_TEMP:?}/lantern.XXXXXXXX")
 cd platform
-curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 "https://ziglang.org/download/0.15.2/zig-$cpu-linux-0.15.2.tar.xz" -o "$root/zig.tar.xz"
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 --retry 2 --retry-max-time 90 --max-time 480 "https://ziglang.org/download/0.15.2/zig-$cpu-linux-0.15.2.tar.xz" -o "$root/zig.tar.xz"
 printf '%s  %s\n' "$checksum" "$root/zig.tar.xz" | sha256sum -c -
 tar -xf "$root/zig.tar.xz" -C "$root"
 zig="$root/zig-$cpu-linux-0.15.2/zig"

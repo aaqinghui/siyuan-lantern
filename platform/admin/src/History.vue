@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, nextTick } from "vue";
 import {
   actions,
   data,
@@ -18,6 +18,20 @@ const actor = ref(""),
   station = ref(""),
   outcome = ref(""),
   since = ref("");
+const sourceInput = ref<HTMLInputElement>();
+const activity = ref<HTMLHeadingElement>();
+async function inspect(source: string) {
+  filter.value = source;
+  await nextTick();
+  sourceInput.value?.focus();
+  sourceInput.value?.scrollIntoView({ block: "center" });
+}
+function resetFilters() {
+  actor.value = station.value = outcome.value = since.value = filter.value = "";
+}
+function sourceTitle(src: string, rows: Row[]) {
+  return rows.find((r) => r.p?.Source === src)?.p.Title;
+}
 const bySource = computed(() => {
   const m = new Map<string, Row[]>();
   function add(src: string, row: Row) {
@@ -159,31 +173,49 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
 }
 </script>
 <template>
+  <div class="tabs history-jumps" role="group" aria-label="查看记录">
+    <button @click="inspect(filter)">按来源核对</button>
+    <button @click="activity?.focus()">版本与活动</button>
+  </div>
   <section class="panel">
     <div class="bar">
       <h2>待处理</h2>
       <button @click="go('同步与设备')">管理设备</button>
     </div>
     <div v-if="problems.length" class="nested">
-      <h3>设备核对提示</h3>
+      <h3>需要核对的来源变化</h3>
       <p>仅显示最近一次联机核对。无法读取不代表删除，当前副本可能仍可阅读。</p>
-      <p v-for="x in problems" :key="x.device.ID + x.Target + x.Source">
-        {{ x.device.Name }} · {{ stamp(x.device.LastCheck.At) }} ·
-        {{ name(x.Target) }} · {{ reasons[x.Reason] }}
-        <button @click="filter = x.Source">核对此来源</button>
-        <template v-if="x.Reason === 'missing'"
-          ><button
-            @click="withdraw(x.Source, bySource.get(x.Source) || [], true)"
-          >
-            仅撤同步副本</button
-          ><button
-            class="danger"
-            @click="withdraw(x.Source, bySource.get(x.Source) || [])"
-          >
-            撤回全部去向
-          </button></template
+      <div
+        class="issue"
+        v-for="x in problems"
+        :key="x.device.ID + x.Target + x.Source"
+      >
+        <strong
+          >{{ reasons[x.Reason] || "请核对来源" }} ·
+          {{
+            sourceTitle(x.Source, bySource.get(x.Source) || []) || x.Source
+          }}</strong
         >
-      </p>
+        <p>
+          {{ name(x.Target) }} · {{ x.device.Name }} ·
+          {{ stamp(x.device.LastCheck.At) }}
+        </p>
+        <div class="actions">
+          <button @click="inspect(x.Source)">核对此来源</button>
+          <template v-if="x.Reason === 'missing'"
+            ><button
+              @click="withdraw(x.Source, bySource.get(x.Source) || [], true)"
+            >
+              仅撤同步副本</button
+            ><button
+              class="danger"
+              @click="withdraw(x.Source, bySource.get(x.Source) || [])"
+            >
+              撤回全部去向
+            </button></template
+          >
+        </div>
+      </div>
     </div>
     <p v-if="!data!.Operations.length && !problems.length">
       没有待确认的任务。
@@ -202,6 +234,7 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
       </p>
       <div class="actions">
         <button
+          class="primary"
           v-if="o.State === 'review' && !o.Auto"
           @click="
             act(
@@ -237,6 +270,8 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
     <div class="bar">
       <h2>按来源核对</h2>
       <input
+        ref="sourceInput"
+        type="search"
         placeholder="来源 ID 或标题"
         aria-label="核对来源"
         v-model.trim="filter"
@@ -245,8 +280,15 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
     <p>
       全撤包括未上线、暂关、回收、固定快照与在途操作。会保留非空资料集中的其他成员。
     </p>
+    <button class="link" v-if="filter" @click="filter = ''">
+      清除来源筛选
+    </button>
     <p v-if="!groups.length" class="empty">
-      没有匹配的当前副本。可按完整来源 ID 另行登记撤回。
+      {{
+        filter
+          ? "没有匹配的当前副本。可按完整来源 ID 另行登记撤回。"
+          : "暂无来源记录。从思源提交文档后，可在这里核对每篇文章的去向。"
+      }}
     </p>
     <button
       class="danger"
@@ -256,7 +298,8 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
       按此 ID 全撤
     </button>
     <div class="item" v-for="[src, rows] in groups" :key="src">
-      <strong>{{ src }}</strong>
+      <h3 v-if="sourceTitle(src, rows)">{{ sourceTitle(src, rows) }}</h3>
+      <small>{{ src }}</small>
       <p v-for="(r, i) in rows" :key="i">
         {{ name(r.d?.ID || r.op.Target) }} · {{ r.p?.Title || "任务" }}
         {{ r.p ? "v" + r.p.Version : "" }} ·
@@ -284,7 +327,17 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
     </div>
   </section>
   <section class="panel">
-    <h2>版本与活动</h2>
+    <div class="bar">
+      <h2 tabindex="-1" ref="activity">版本与活动</h2>
+      <button
+        v-if="filter || actor || station || outcome || since"
+        class="link"
+        @click="resetFilters"
+      >
+        重置所有筛选
+      </button>
+    </div>
+    <p v-if="filter">同时按来源 ID 筛选活动 · {{ filter }}</p>
     <div class="fields">
       <label
         >操作者<select v-model="actor">
@@ -330,11 +383,28 @@ function withdraw(src: string, rows: Row[], syncOnly = false) {
         <button @click="downloadReport">下载诊断</button>
       </div>
     </details>
-    <p v-for="(e, i) in events" :key="i">
-      {{ stamp(e.At) }} · {{ e.Actor === "author" ? "作者" : short(e.Actor) }} ·
-      {{ short(e.Target) }} · {{ actions[e.Action] || e.Action }} {{ e.Source }}
-      {{ e.Version ? "v" + e.Version : "" }} ·
-      {{ states[e.Result] || e.Result }}
+    <p v-if="!events.length">
+      {{
+        filter || actor || station || outcome || since
+          ? "没有符合筛选条件的活动。"
+          : "还没有活动记录。"
+      }}
     </p>
+    <div v-for="(e, i) in events" :key="i" class="event">
+      <strong>{{ actions[e.Action] || e.Action }}</strong>
+      <span>{{ states[e.Result] || e.Result }}</span>
+      <span
+        >{{
+          e.Actor === "author"
+            ? "作者"
+            : e.Actor === "system"
+              ? "平台"
+              : short(e.Actor)
+        }}
+        · {{ name(e.Target) }} {{ e.Source }}
+        {{ e.Version ? "v" + e.Version : "" }}</span
+      >
+      <small>{{ stamp(e.At) }}</small>
+    </div>
   </section>
 </template>

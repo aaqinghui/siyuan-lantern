@@ -175,18 +175,47 @@ function restore() {
   </section>
   <template v-else>
     <section class="panel">
-      <h2>存储与备份</h2>
+      <div class="bar">
+        <h2>存储与备份</h2>
+        <button
+          class="primary"
+          :disabled="active"
+          @click="
+            start(
+              { Action: 'backup' },
+              '生成加密全备并逐项回读？验证后按保留份数轮转。',
+            )
+          "
+        >
+          立即备份
+        </button>
+      </div>
       <p>
         数据卷可用
         <span class="capacity">{{ gib(data!.Maintenance.Free) }}</span> ·
         备份卷可用
         <span class="capacity">{{ gib(data!.Maintenance.BackupFree) }}</span>
       </p>
-      <p>
-        最近尝试 {{ stamp(data!.Maintenance.Attempt) }}<br />最近有效
-        {{ stamp(data!.Maintenance.Valid) }}<br />上次演练
-        {{ stamp(data!.Maintenance.Drill) }}
-      </p>
+      <dl class="backup-dates">
+        <div>
+          <dt>最近有效备份</dt>
+          <dd>
+            {{
+              data!.Maintenance.Valid
+                ? stamp(data!.Maintenance.Valid)
+                : "暂无有效备份"
+            }}
+          </dd>
+        </div>
+        <div v-if="data!.Maintenance.Attempt">
+          <dt>最近尝试</dt>
+          <dd>{{ stamp(data!.Maintenance.Attempt) }}</dd>
+        </div>
+        <div v-if="data!.Maintenance.Drill">
+          <dt>上次演练</dt>
+          <dd>{{ stamp(data!.Maintenance.Drill) }}</dd>
+        </div>
+      </dl>
       <p v-if="data!.Maintenance.Error" role="alert">
         {{ data!.Maintenance.Error }}
       </p>
@@ -233,28 +262,19 @@ function restore() {
       <p>
         全备覆盖已送达的当前版、附件、站点设置和授权记录。请在独立位置保管备份密钥。周期和份数在平台设置中调整。
       </p>
-      <button
-        class="primary"
-        :disabled="active"
-        @click="
-          start(
-            { Action: 'backup' },
-            '生成加密全备并逐项回读？验证后按保留份数轮转。',
-          )
-        "
-      >
-        立即备份
-      </button>
     </section>
     <section class="panel">
       <h2>恢复点</h2>
+      <p v-if="data!.Maintenance.Points?.length">
+        先选择范围并进行只读演练，核对差异后再决定是否恢复。
+      </p>
       <p v-if="data!.Maintenance.Checking" role="status">
         正在逐个核验本地恢复点。核验结束后请刷新状态，期间仍可管理站点和分享。
       </p>
       <p v-else-if="!data!.Maintenance.Points?.length" class="empty">
         还没有通过校验的恢复点。请先检查容量并备份。
       </p>
-      <label
+      <label v-if="data!.Maintenance.Points?.length" class="drill-scope"
         >演练范围<select
           v-model="selected"
           :disabled="active"

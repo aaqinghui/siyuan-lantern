@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"html"
 	"io"
 	"mime"
 	"net/http"
@@ -23,7 +22,7 @@ func neutral(w http.ResponseWriter, code int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.WriteHeader(code)
-	io.WriteString(w, shell("暂不可用", "", `<main class="gate"><strong class="brand">灯台</strong><h1>暂时无法打开</h1><p>请核对地址，或向分享者确认访问条件。</p><button id="retry">重新检查</button></main>`, "pine"))
+	io.WriteString(w, shell("暂不可用", "", `<main class="gate"><strong class="brand"><b aria-hidden="true">灯</b>灯台</strong><h1>暂时无法打开</h1><p>请核对地址，或向分享者确认访问条件。</p><form method="get"><button id="retry">重新检查</button></form></main>`, "pine"))
 }
 func shell(title, head, content, color string) string {
 	return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + esc(title) + `</title><link rel="stylesheet" href="/static/reader.css"><script defer src="/static/reader.js"></script>` + head + `</head><body class="` + esc(color) + `">` + content + `</body></html>`
@@ -87,7 +86,7 @@ func (e *Engine) gatePage(w http.ResponseWriter, r *http.Request, v View, d *Des
 			}
 		}
 	}
-	content := `<main class="gate"><strong class="brand">灯台 · 独立分享</strong><h1>验证访问密码</h1><p role="status">` + esc(msg) + `</p><form method="post"><label>访问密码<input type="password" autofocus required name="password" autocomplete="current-password"></label><button>继续阅读</button></form></main>`
+	content := `<main class="gate"><strong class="brand"><b aria-hidden="true">灯</b>灯台 · 独立分享</strong><h1>验证访问密码</h1><form method="post"><label for="password">访问密码</label><div class="secret"><input id="password" type="password" autofocus required aria-describedby="gate-msg" name="password" autocomplete="current-password"><button id="reveal" type="button" aria-controls="password" hidden>显示</button></div><p id="gate-msg" role="status">` + esc(msg) + `</p><button>继续阅读</button></form></main>`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	e.send(w, r, v, d.Deadline, 401, []byte(shell("验证访问", "", content, "pine")))
 }
@@ -412,7 +411,7 @@ func (e *Engine) searchFailure(w http.ResponseWriter, r *http.Request, v View, d
 		w.Header().Set("Retry-After", "3")
 		message = "查找较忙或用时过长，请稍后再试，或缩小到所需章节。"
 	}
-	content := `<main class="gate"><strong class="brand">灯台</strong><h1>本次查找未完成</h1><p role="alert">` + message + `</p><form role="search" action="` + esc(d.URL) + `search"><label>关键词<input required autofocus maxlength="80" name="q"></label><button>重新查找</button></form><p><a href="` + esc(d.URL) + `">返回目录</a></p></main>`
+	content := `<main class="gate"><strong class="brand"><b aria-hidden="true">灯</b>灯台</strong><h1>本次查找未完成</h1><p role="alert">` + message + `</p><form role="search" action="` + esc(d.URL) + `search"><label>关键词<input required autofocus maxlength="80" name="q"></label><button>重新查找</button></form><p><a href="` + esc(d.URL) + `">返回目录</a></p></main>`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	e.send(w, r, v, until, code, []byte(shell("重新查找", "", content, "pine")))
 }
@@ -502,9 +501,9 @@ func writeOutline(b *strings.Builder, outline []Section) {
 	if len(outline) == 0 {
 		return
 	}
-	b.WriteString(`<details class="outline" open><summary>本页大纲</summary>`)
+	b.WriteString(`<details class="outline" open><summary>本页目录</summary>`)
 	for _, h := range outline {
-		b.WriteString(`<a href="#` + h.ID + `">` + html.EscapeString(h.Text) + "</a>")
+		b.WriteString(`<a href="#` + esc(h.ID) + `">` + esc(h.Text) + "</a>")
 	}
 	b.WriteString("</details>")
 }
@@ -561,6 +560,50 @@ func (e *Engine) searchData(d *Destination, p *Page) searchData {
 	}
 	return result
 }
+
+func writeSearch(b *strings.Builder, d *Destination, list []*Page, page *Page, q url.Values) {
+	if d.Single || !d.share() && d.Policy.Discover != "on" {
+		return
+	}
+	fmt.Fprintf(b, `<form role="search" action="%ssearch"><div class="query"><input type="search" list="suggestions" name="q" aria-label="搜索" placeholder="搜索标题与正文" value="%s" maxlength="80"><button>搜索</button></div>`, esc(d.URL), esc(q.Get("q")))
+	if page != nil && page.Policy.visible(d.Policy) && d.Kind != "blog" {
+		b.WriteString(`<label><input type="checkbox" name="in" value="` + esc(page.Access) + `">仅搜索本章</label>`)
+	}
+	b.WriteString(`</form><datalist id="suggestions">`)
+	for _, item := range list[:min(12, len(list))] {
+		b.WriteString(`<option value="` + esc(item.title()) + `"></option>`)
+	}
+	b.WriteString(`</datalist>`)
+}
+
+func writeReaderHeader(b *strings.Builder, d *Destination, list []*Page, page *Page, search bool, q url.Values) {
+	b.WriteString(`<a class="skip" href="#content">跳到正文</a><header>`)
+	switch {
+	case d.Single:
+		b.WriteString(`<span class="brand">独立分享</span>`)
+	case d.Kind == "blog" && page == nil && !search:
+		b.WriteString(`<h1 class="brand"><b aria-hidden="true">` + esc(d.Icon) + `</b>` + esc(d.Name) + `</h1>`)
+	default:
+		fmt.Fprintf(b, `<a class="brand" href="%s"><b aria-hidden="true">%s</b>%s</a>`, esc(d.URL), esc(d.Icon), esc(d.Name))
+	}
+	if d.Kind == "blog" {
+		writeSearch(b, d, list, page, q)
+		if d.Policy.Discover == "on" && d.Policy.Feed == "on" {
+			b.WriteString(`<a class="rss" href="` + esc(d.URL) + `feed">RSS</a>`)
+		}
+	}
+	b.WriteString(`<button id="mode" aria-label="切换明暗" title="切换明暗"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg></button></header><main class="layout">`)
+	if !d.Single && d.Kind != "blog" && (len(list) > 0 || d.share() || d.Policy.Discover == "on") {
+		b.WriteString(`<aside>`)
+		writeSearch(b, d, list, page, q)
+		if len(list) > 0 {
+			writeDirectory(b, d, list, page, q)
+		}
+		b.WriteString(`</aside>`)
+	}
+	b.WriteString(`<section id="content" tabindex="-1">`)
+}
+
 func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search bool, q url.Values, index bool, zone string) (string, error) {
 	list := publicList(d)
 	var b strings.Builder
@@ -568,31 +611,30 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 	date := func(t int64) string { return time.UnixMilli(t).In(loc).Format("2006.01.02") }
 	title := d.Name
 	head := ""
-	fmt.Fprintf(&b, `<a class="skip" href="#content">跳到正文</a><header><a class="brand" href="%s"><b>%s</b> %s</a><div>`, esc(d.URL), esc(d.Icon), esc(d.Name))
-	if d.Kind == "blog" && d.Policy.Discover == "on" && d.Policy.Feed == "on" {
-		b.WriteString(`<a href="` + esc(d.URL) + `feed">RSS</a>`)
-	}
-	if !d.Single && (d.share() || d.Policy.Discover == "on") {
-		fmt.Fprintf(&b, `<form role="search" action="%ssearch"><input list="suggestions" name="q" aria-label="搜索" placeholder="搜索标题与正文" value="%s" maxlength="80">`, esc(d.URL), esc(q.Get("q")))
-		if page != nil && page.Policy.visible(d.Policy) && d.Kind != "blog" {
-			b.WriteString(`<label><input type="checkbox" name="in" value="` + page.Access + `">本章</label>`)
-		}
-		b.WriteString(`<button>搜索</button></form><datalist id="suggestions">`)
-		for _, item := range list[:min(12, len(list))] {
-			b.WriteString(`<option value="` + esc(item.title()) + `"></option>`)
-		}
-		b.WriteString(`</datalist>`)
-	}
-	b.WriteString(`<button id="mode" aria-label="切换明暗">◐</button></div></header><main class="layout">`)
-	if !d.Single && d.Kind != "blog" {
-		writeDirectory(&b, d, list, page, q)
-	}
-	b.WriteString(`<section id="content" tabindex="-1">`)
+	writeReaderHeader(&b, d, list, page, search, q)
 	if search || page == nil {
 		if search {
-			b.WriteString(`<small>当前范围内查找</small><h1>` + esc(q.Get("q")) + `</h1>`)
+			title = "搜索结果"
+			if term := strings.TrimSpace(q.Get("q")); term != "" {
+				title = term
+			}
+			if tag := q.Get("tag"); tag != "" {
+				b.WriteString(`<small>标签 · #` + esc(tag) + `</small>`)
+			} else if title != "搜索结果" {
+				b.WriteString(`<small>搜索结果</small>`)
+			}
+			b.WriteString(`<h1>` + esc(title) + `</h1>`)
 		} else {
-			b.WriteString(`<div class="masthead"><small>` + map[string]string{"blog": "写作与归档", "wiki": "知识库", "manual": "使用手册", "share": "共享资料集"}[d.Kind] + `</small><h1>` + esc(d.Name) + `</h1><p class="intro">` + esc(d.Intro) + `</p>`)
+			b.WriteString(`<div class="masthead">`)
+			if kind := map[string]string{"wiki": "知识库", "manual": "使用手册", "share": "共享资料集"}[d.Kind]; kind != "" {
+				b.WriteString(`<small>` + kind + `</small>`)
+			}
+			if d.Kind != "blog" {
+				b.WriteString(`<h1>` + esc(d.Name) + `</h1>`)
+			}
+			if d.Intro != "" {
+				b.WriteString(`<p class="intro">` + esc(d.Intro) + `</p>`)
+			}
 			if d.Kind == "manual" && len(list) > 0 {
 				b.WriteString(`<a class="start" href="` + esc(d.pageURL(list[0])) + `">从第一章开始 →</a>`)
 			}
@@ -612,7 +654,7 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 			if scope == "" {
 				return "", invalid
 			}
-			b.WriteString(`<a href="?q=` + url.QueryEscape(q.Get("q")) + `">搜索全部章节</a>`)
+			b.WriteString(`<small>当前章节 · ` + link(d, d.Pages[scope]) + `</small><a class="all-chapters" href="?q=` + url.QueryEscape(q.Get("q")) + `">搜索全部章节</a>`)
 		}
 		if search && len(words) > 1 {
 			b.WriteString("<small>结果需同时包含所有关键词。</small>")
@@ -645,11 +687,11 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 			hits = append(hits, p)
 		}
 		if search {
-			fmt.Fprintf(&b, `<p role="status">%d 篇结果</p>`, len(hits))
+			fmt.Fprintf(&b, `<div class="results"><span role="status">%d 篇结果</span><a href="%s">返回首页</a></div>`, len(hits), esc(d.URL))
 		}
 		if len(hits) == 0 {
 			if search {
-				b.WriteString(`<p>没有匹配内容。请尝试更短的关键词，或返回目录。</p>`)
+				b.WriteString(`<p class="empty">没有匹配内容。请尝试更短的关键词，或返回首页。</p>`)
 			} else {
 				b.WriteString(`<p class="empty">暂无公开内容</p>`)
 			}
@@ -663,30 +705,43 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 			b.WriteString(`<p>内容已更新，从头显示。</p>`)
 		}
 		year := ""
-		for _, p := range hits[start:min(len(hits), start+50)] {
+		for n, p := range hits[start:min(len(hits), start+50)] {
 			if d.Kind == "blog" && !search {
 				y := date(p.First)[:4]
 				if y != year {
 					year = y
-					b.WriteString("<h2>" + year + " 年归档</h2>")
+					b.WriteString(`<h2 class="year">` + year + ` 年归档</h2>`)
 				}
 			}
 			b.WriteString(`<article class="row">`)
 			if d.Kind == "blog" {
+				published := date(p.First)
+				b.WriteString(`<div class="published"><time datetime="` + strings.ReplaceAll(published, ".", "-") + `">` + published + `</time>`)
 				if p.Pinned {
-					b.WriteString("<small>置顶 · </small>")
+					b.WriteString(`<strong>置顶</strong>`)
 				}
-				b.WriteString("<small>" + date(p.First) + "</small>")
-			} else {
-				b.WriteString("<small>" + breadcrumb(d, p) + "</small>")
+				b.WriteString(`</div>`)
+			}
+			b.WriteString(`<div class="entry">`)
+			if d.Kind != "blog" {
+				if trail := breadcrumb(d, p); trail != "" {
+					b.WriteString(`<small>` + trail + `</small>`)
+				}
 			}
 			if p.Cover != "" {
 				i, _ := strconv.Atoi(p.Cover)
 				if i >= 0 && i < len(p.Assets) {
-					b.WriteString(`<img class="cover" alt="" src="` + esc(filePath(d, p.Assets[i], "thumb")) + `">`)
+					b.WriteString(`<img class="cover" loading="lazy" alt="" src="` + esc(filePath(d, p.Assets[i], "thumb")) + `">`)
 				}
 			}
-			b.WriteString("<h2>" + link(d, p) + "</h2><p>" + esc(p.Summary) + "</p>")
+			b.WriteString("<h2>")
+			if d.Kind == "manual" && !search {
+				fmt.Fprintf(&b, `<span class="chapter">%02d</span>`, start+n+1)
+			}
+			b.WriteString(link(d, p) + "</h2>")
+			if p.Summary != "" {
+				b.WriteString("<p>" + esc(p.Summary) + "</p>")
+			}
 			if d.Kind == "blog" {
 				for _, tag := range p.Tags {
 					b.WriteString(`<a class="tag" href="` + esc(d.URL) + `search?tag=` + url.QueryEscape(tag) + `">#` + esc(tag) + `</a>`)
@@ -698,12 +753,12 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 					b.WriteString(`<a class="section-hit" href="` + esc(d.pageURL(p)) + "#" + esc(section.ID) + `">` + esc(section.Text) + "</a> ")
 				}
 			}
-			b.WriteString("</article>")
+			b.WriteString("</div></article>")
 		}
 		if start+50 < len(hits) {
 			q.Set("from", strconv.Itoa(start+50))
 			q.Set("v", strconv.FormatInt(d.Revision, 10))
-			b.WriteString(`<a href="?` + esc(q.Encode()) + `">下一页 →</a>`)
+			b.WriteString(`<a class="next" href="?` + esc(q.Encode()) + `">下一页 →</a>`)
 		}
 	} else {
 		title = page.title()
@@ -720,30 +775,49 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 				}
 			}
 		}
-		b.WriteString(`<small>` + breadcrumb(d, page) + `</small><h1>` + esc(title) + "</h1>")
-		if d.Kind == "blog" {
-			b.WriteString("<small>发布 " + date(page.First) + "　修订 " + date(page.Updated) + "</small>")
+		if d.Kind == "blog" && d.Policy.Discover == "on" {
+			archive := d.URL
+			if d.Home != "" {
+				archive += "search"
+			}
+			b.WriteString(`<a class="archive" href="` + esc(archive) + `">← 全部文章</a>`)
 		}
-		if !d.Single && (d.share() || page.Policy.visible(d.Policy)) {
+		b.WriteString(`<div class="article-head">`)
+		if !d.Single {
+			if trail := breadcrumb(d, page); trail != "" {
+				b.WriteString(`<div class="trail">` + trail + `</div>`)
+			}
+		}
+		b.WriteString(`<h1>` + esc(title) + `</h1>`)
+		if d.Kind == "blog" {
+			b.WriteString(`<small class="dates"><span>发布 ` + date(page.First) + `</span><span>修订 ` + date(page.Updated) + `</span></small>`)
+		}
+		if len(page.Tags) > 0 && !d.Single && (d.share() || page.Policy.visible(d.Policy)) {
+			b.WriteString(`<div class="tags">`)
 			for _, tag := range page.Tags {
 				b.WriteString(`<a class="tag" href="` + esc(d.URL) + "search?tag=" + url.QueryEscape(tag) + `">#` + esc(tag) + "</a>")
 			}
+			b.WriteString(`</div>`)
 		}
-		b.WriteString(`<button class="copylink" data-link="` + esc(d.pageURL(page)) + `">复制本篇链接</button>`)
+		address := d.pageURL(page)
+		if d.Single {
+			address = d.URL
+		}
+		b.WriteString(`<button class="copylink" data-link="` + esc(address) + `">复制本篇链接</button></div>`)
 		writeOutline(&b, render.Outline)
 		b.WriteString(`<article class="prose">` + render.Markup + "</article>")
 		if len(render.Outline) > 0 {
 			b.WriteString(`<button id="return-point" hidden>返回跳转前的位置</button>`)
 		}
 		if !d.Single {
-			b.WriteString(`<footer>`)
+			b.WriteString(`<footer><a class="home" href="` + esc(d.URL) + `">← 返回首页</a>`)
 			for j, a := range list {
 				if a == page {
 					if j > 0 {
-						b.WriteString("上一篇　" + link(d, list[j-1]) + " ")
+						b.WriteString("<p>上一篇　" + link(d, list[j-1]) + "</p>")
 					}
 					if j+1 < len(list) {
-						b.WriteString("下一篇　" + link(d, list[j+1]))
+						b.WriteString("<p>下一篇　" + link(d, list[j+1]) + "</p>")
 					}
 				}
 				if a.Parent == page.Source && (d.share() || page.Policy.visible(d.Policy)) {
@@ -760,11 +834,15 @@ func (e *Engine) reader(ctx context.Context, d *Destination, page *Page, search 
 		}
 
 	}
-	b.WriteString(`</section></main><dialog><button autofocus>关闭预览</button><img alt="放大预览"></dialog><p id="notice" role="status"></p>`)
+	b.WriteString(`</section></main><dialog aria-label="图片预览"><button autofocus>关闭预览</button><img alt="放大预览"></dialog><p id="notice" role="status"></p>`)
 	if search && ctx.Err() != nil {
 		return "", limited
 	}
-	return shell(title, head, b.String(), d.Color+" "+d.Kind), nil
+	classes := d.Color + " " + d.Kind
+	if d.Single {
+		classes += " single"
+	}
+	return shell(title, head, b.String(), classes), nil
 }
 
 func writeDirectory(b *strings.Builder, d *Destination, list []*Page, current *Page, q url.Values) {
@@ -782,7 +860,7 @@ func writeDirectory(b *strings.Builder, d *Destination, list []*Page, current *P
 		offset = (value - 1) * per
 	}
 	end := min(offset+per, len(list))
-	b.WriteString(`<aside><details id="nav" open><summary>目录</summary>`)
+	b.WriteString(`<details id="nav" open><summary>章节目录</summary>`)
 	if len(list) > per {
 		part := func(page int, text string) {
 			params := url.Values{}
@@ -804,7 +882,7 @@ func writeDirectory(b *strings.Builder, d *Destination, list []*Page, current *P
 		}
 		b.WriteString(`</div>`)
 	}
-	b.WriteString(`<nav>`)
+	b.WriteString(`<nav aria-label="章节目录">`)
 	// At a segment boundary render the approved ancestors as context. Never
 	// synthesize missing or undiscoverable ancestor titles from the source.
 	branch := list[offset:end]
@@ -824,5 +902,5 @@ func writeDirectory(b *strings.Builder, d *Destination, list []*Page, current *P
 		}
 		fmt.Fprintf(b, `<a href="%s" class="level%d"%s>%s</a>`, esc(d.pageURL(p)), level, active, esc(p.title()))
 	}
-	b.WriteString(`</nav></details></aside>`)
+	b.WriteString(`</nav></details>`)
 }

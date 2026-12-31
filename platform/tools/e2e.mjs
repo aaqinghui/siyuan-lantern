@@ -59,8 +59,26 @@ const ui = async (engine, width, height, dark = false) => {
   p.on("pageerror", (e) => errors.push(e.name));
   return p;
 };
-const click = (p, text) =>
-  p.getByRole("button", { name: text, exact: true }).first().click();
+const openNav = async (p) => {
+  const show = p.getByRole("button", { name: "展开导航", exact: true });
+  if (await show.isVisible()) await show.click();
+};
+const click = async (p, text) => {
+  if (
+    [
+      "概览",
+      "站点",
+      "独立分享",
+      "发布记录",
+      "同步与设备",
+      "平台设置",
+      "维护",
+      "退出登录",
+    ].includes(text)
+  )
+    await openNav(p);
+  await p.getByRole("button", { name: text, exact: true }).first().click();
+};
 const overflow = async (p) =>
   assert.ok(
     await p.evaluate(
@@ -437,10 +455,7 @@ try {
   assert.equal(previous.status(), 200);
   await click(mobile, "独立分享");
   const b = (await mobileSnapshot()).Dest.find((a) => a.URL === second.URL);
-  await mobile
-    .locator("button.card")
-    .filter({ hasText: b.ID.slice(0, 8) })
-    .click();
+  await mobile.locator("button.card#entry-" + b.ID).click();
   await click(mobile, "链接保护");
   await screenshot(mobile, "mobile-protection");
   const changed = uid();
@@ -618,10 +633,7 @@ try {
       click(mobile, "刷新状态"),
     ]);
     await click(mobile, tab);
-    await mobile
-      .locator("button.card")
-      .filter({ hasText: target.slice(0, 8) })
-      .click();
+    await mobile.locator("button.card#entry-" + target).click();
     await click(mobile, "来源与同步");
     await mobile.getByText("已送达的来源", { exact: true }).waitFor();
   };
@@ -1053,13 +1065,16 @@ try {
   );
   await mobile.context().setOffline(true);
   await click(mobile, "刷新状态");
-  await mobile.getByText("连接中断", { exact: false }).waitFor();
-  assert.equal(await mobile.locator(".app").count(), 0);
+  await mobile.getByText("无法刷新状态", { exact: false }).waitFor();
+  assert.equal(await mobile.locator(".app").count(), 1);
+  assert.equal(await mobile.getByLabel("登录口令", { exact: true }).count(), 0);
   await mobile.context().setOffline(false);
   await mobile.reload();
+  await mobile.getByLabel("刷新状态").waitFor();
+  await openNav(mobile);
   await mobile.getByRole("button", { name: "退出登录" }).waitFor();
   console.log(
-    "PASS offline management hides stale data and recovers only after authentication",
+    "PASS offline refresh retains the session, shows error and recovers without prompting for credentials",
   );
   await click(mobile, "退出登录");
   await click(mobile, "找回管理权");

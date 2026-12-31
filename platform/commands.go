@@ -295,6 +295,7 @@ func (e *Engine) command(p Principal, r Request) (any, error) {
 			s.Auth.Recovery = sum([]byte(recovery))
 			s.Auth.Login = password
 			s.Auth.Generation++
+			s.Auth.Trusted = nil
 		case "settings":
 			cfg := r.Settings
 			if len(cfg.Name) > 160 || strings.TrimSpace(cfg.Name) == "" || cfg.Retention < 1 || cfg.Retention > 3650 || (!e.NoBackup && (cfg.Keep < 1 || cfg.Keep > 90)) || (e.NoBackup && (cfg.Keep != 0 || cfg.AutoBackup)) || cfg.Days < 1 || cfg.Days > 3650 {
@@ -334,6 +335,12 @@ func (e *Engine) command(p Principal, r Request) (any, error) {
 					if dev.Proof == "" || dev.Status == "pending" && (dev.Code != strings.ToUpper(r.Code) || t >= dev.Until) || dev.Status != "pending" && dev.Status != "paused" {
 						return denied
 					}
+					if r.Approved {
+						if dev.Status != "pending" || dev.Requested == "" || r.Source != dev.Requested || !documentID.MatchString(r.Source) {
+							return denied
+						}
+						dev.Grants["new"] = singleGrant(r.Source, 1)
+					}
 					dev.Until = t + 24*3600000
 					dev.Code = ""
 				case "revoked", "paused":
@@ -350,6 +357,12 @@ func (e *Engine) command(p Principal, r Request) (any, error) {
 					return denied
 				}
 				g := r.Grant
+				if r.Approved && (r.Target != "new" || !g.singleGrant() || g.Members[0] != dev.Requested || dev.RequestedAt != r.Revision) {
+					return conflict
+				}
+				if r.Target == "new" && len(g.Members) > 0 && !g.singleGrant() {
+					return invalid
+				}
 				g.Manual = dev.Grants[r.Target].Manual
 				g.Epoch = dev.Grants[r.Target].Epoch + 1
 				if r.Epoch != g.Epoch-1 {
