@@ -16,8 +16,8 @@
 
 [证据校验](ci.py)只读 Actions 运行和作业元数据。主线的第一父提交须为 PR 的基线及第二父提交的祖先。PR 通用作业核对实际检出的合并双亲和树，主线再比较第二父提交与最终合并树。只接受同仓、拥有者触发及重试、目标为 `main`、七天内的最新 PR 运行。固定工作流 ID、路径、事件、仓库 ID、提交、作业归属、当前尝试、运行器及成功步骤。保护规则仍要求 GitHub Actions 应用 `15368` 的原两项状态。既不下载 PR 附件，也不让 PR 进入发布环境。只取消同一 PR 的过时运行。
 
-- **切换**。在途 `v0.6.0` 继续走原标签的工作流，不改标签、不重发。后续通过独立评审和受保护 PR 合入，先同步主线，再用双亲合并。确认两项必需状态的名称与来源未变，在新主线 SHA 核对 `Record same tree` 成功及矩阵跳过。单亲合并、旧工作流、过期、分叉或证据不全会走补验。下次发布用新的版本与稳定标签，不需要重建规则或配置新凭据。
-- **跨版复验**。仅当已签发的新版本指定直接前序为 `0.6.0` 时，[事件收集](deliver_event.py)才对该前序采用旧检查格式。固定提交 `e7aa4600f15f95efc9e0ae856bebcd3792db1899`、树 `fa7e3b35cee15407bc67c9d1db66367efe35340d` 和原有两个作业，每个作业都须依次通过全套与对应架构短验。当前版本、主线判定和其他前序继续使用新规则。
+- **切换**。`v0.6.0` 仅保留原标签，不再重跑或转为正式发行。`0.6.1` 直接承接已发布的 `0.5.3`，并兼容 `0.6.0` 客户端。后续通过独立评审和受保护 PR 合入，先同步主线，再用双亲合并。确认两项必需状态的名称与来源未变，在新主线 SHA 核对 `Record same tree` 成功及矩阵跳过。单亲合并、旧工作流、过期、分叉或证据不全会走补验。稳定标签只能在受保护的镜像交接路径核准后创建。禁止托管运行器直传私库、公开镜像或使用个人电脑中转。
+- **跨版复验**。仅当已签发的新版本指定直接前序为 `0.5.3` 时，[事件收集](deliver_event.py)才对该前序采用旧检查格式。固定[主线运行](https://github.com/aaqinghui/siyuan-lantern/actions/runs/52940749851)、提交 `39f569ab3ba1110aa7a1c2af8bb5c30b74007768`、树 `a4225f8d7e5c89b12c62a067f6e0b4843c658e30` 和原有两个作业，每个作业都须依次通过全套与对应架构短验。当前版本、主线判定和其他前序继续使用新规则。
 - **重试**。只认最新完整成功尝试，不拼接不同轮次的结果。PR 仅重跑失败项可能让主线补验。主线证据缺失、尚在运行或取消时，准备和晋级停止。先核实并完成对应主线检查，必要时在原提交重跑完整检查工作流，再重试受阻阶段。已经有草稿、写入结果不明或附件过期时先查证原有内容，禁止覆盖或重绑。
 - **冷启动**。按锁文件缓存 npm 和 Go 依赖。Zig 只缓存压缩包，按架构、版本和运行时清单分键，命中仍核对固定 SHA-256，失配重新下载并校验。PR 缓存不能作为标签的输入，首次标签可能冷启动。下载、Go 模块和前端构建重叠。通用作业提前安装浏览器，两个浏览器场景各自核验同一服务二进制的 SHA-256，省去两次编译。原生链接仍保留 `go build -a` 以采集链接证据。
 - **离线复核**。运行 `python3 -B -m unittest discover -s ops -p test_ci.py` 检查合并、失败、过期、伪造来源、重试及作业结构。该测试使用合成响应，不能证明托管运行器、缓存命中率、实际权限或审批已生效。
@@ -38,7 +38,7 @@
 
 公开源码仓不持有个人 GitHub 令牌，不向分叉或 PR 授予任何私有包权限。[工作流凭据](https://docs.github.com/en/actions/concepts/security/github_token)代表仓库的 GitHub App 安装，不能假定它代表个人包所有者。GitHub 的[按用户名查包](https://docs.github.com/en/rest/packages/packages#get-a-package-for-a-user)接口只说明公开包。[按已认证用户查包](https://docs.github.com/en/rest/packages/packages#get-a-package-for-the-authenticated-user)要求使用包所有人的用户身份，OAuth 或经典个人令牌需要 `read:packages`。更换路径本身不会改变工作流身份。两者的 `404` 都不能作为创建、覆盖、减弱权限检查的授权。
 
-[GHCR 首次推送](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)通常默认私有，但既有同名包、可见性和工作流写权限必须另行确认。命令行推送不会自动绑定仓库。通过工作流创建可能自动关联仓库。[GitHub 对私包访问的说明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)还提示，给公开仓库授权后，分叉可能获得访问权。因此本流程不用 GHCR，不需要升级个人 GitHub 权限。没有已核实的私有通道时停止。禁止将镜像转为公开、改用任意地址或放入公开 Actions 附件。
+[GHCR 首次推送](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)通常默认私有，但既有同名包、可见性和工作流写权限必须另行确认。命令行推送不会自动绑定仓库。通过工作流创建可能自动关联仓库。[GitHub 对私包访问的说明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)还提示，给公开仓库授权后，分叉可能获得访问权。因此本流程不用 GHCR，不需要升级个人 GitHub 权限。没有已核实的私有通道时停止。禁止将镜像转为公开、改用任意地址或将明文镜像放入 Actions 附件。
 
 采用由项目方控制的独立 HTTPS OCI 仓库，固定仓库路径为 `siyuan-lantern-runtime`。域名和鉴权材料只在受保护环境与相应主机配置中提供。先由运维人员独立确认主机、证书、所有者、后端网络、读写范围、存储限额和访问日志策略。自动检查只能验证所配置端点的实际行为及预置标记，无法证明域名权属、检查所有网络旁路或防止管理员日后改变访问策略。
 
@@ -46,7 +46,8 @@
 | --- | --- | --- |
 | PR、主线及预发布检查 | GitHub `contents: read`，仅主线证据作业另有 `actions: read` | 无私库环境、无发布凭据、无自托管执行机 |
 | 稳定标签预检 | GitHub `contents: read`、`actions: read` | 仅核对已审源码和精确主线检查，无私库身份 |
-| 稳定标签的原生构建和索引任务 | GitHub `contents: read`，`private-package` 环境内单库发布身份 | 只在最后的传输步骤注入私库参数，不能删除、操作其他仓或执行主机命令 |
+| 稳定标签原生构建 | GitHub `contents: read` 和 `private-package` 审批 | 仅使用固定收件公钥。作业不引用私库凭据 |
+| 索引验收 | GitHub `contents: read` 和 `private-package` 审批 | 仅在索引核验步骤注入原单库身份，客户端对镜像仓仅允许 HEAD 和 GET |
 | 创建草稿 | `release-draft` 内 `contents: write`、`id-token: write`、`attestations: write` | 无私库身份，不公开草稿 |
 | 发布后自动签发 | 无私有密钥的 `production` 内 `contents: read`、`actions: read`、`id-token: write`、`attestations: write` | 只核验和签发，不向服务器发送命令 |
 | 安装主机 | 公开发行及证明的只读访问，私库单独的拉取身份 | 私库地址来自受保护本地文件。只接受经验证的摘要，不使用发行内容中的地址 |
@@ -81,7 +82,7 @@
 ## 单次发版与回退
 
 1. 确认本地源码门槛、只读预检和独立审查通过。拥有者仅将全新稳定标签 `vX.Y.Z` 指向核准的主线提交，普通推送该标签。以带后缀标签做预发布测试，不能从预发布直接转正。新建和重跑的触发身份都必须是拥有者。不要用仓库默认令牌自动发布并期待它再触发新工作流。
-2. [准备任务](../.github/workflows/prepare.yml)核对仓库、受保护引用、主线祖先和版本。逐批核准 `private-package` 的原生任务及索引任务。两种平台分别核对短验前后的导出摘要，并把真实启动的镜像 ID 绑定到导出配置或包含该配置和逐层摘要的清单。传输保持镜像配置和每一层解压后摘要一致。上传后按实际内容回读。索引只含 Linux AMD64 与 ARM64 两项。跨作业只传公开元数据，保留一天。复核结果后再批准 `release-draft`。该作业重建插件并核对三份摘要，重算索引，在草稿里上传固定五件。
+2. [准备任务](../.github/workflows/prepare.yml)核对仓库、受保护引用、主线祖先和版本。先批准 `private-package` 两个原生作业，按[密封交接](OCI.md#受测镜像的密封交接)使用同次运行的密文和公开元数据。核对主机实际入库并回读的回执后，才批准 `index`。托管作业只读回两份原生清单、对应配置及双路径索引，与已测摘要比对。之后批准 `release-draft`，重建插件并核对三份摘要，重算索引，在草稿里上传固定五件。禁止用重新构建的镜像或其他运行的附件替代。
 3. 五件为 `package.zip`、`release.json`、`sbom-amd64.json`、`sbom-arm64.json`、`SHA256SUMS`。最后一件列出其余四件。另将五件各自的唯一 ID、大小和 SHA-256 连同仓库、发行 ID、标签、提交写入统一收据。按 ID 下载全部五件并对照本地字节。准备工作流签发插件、清单和 `draft-assets.json` 的证明。收据不是第六件公开附件。草稿创建与证明签发分步完成，出现草稿不代表可以立即发布。
 4. 在可信的已审版本目录用 `python3 -I -B ops/github_release.py verify-draft <发行数字ID> <已审40位提交>` 再独立核实五件、三项准备证明和无密钥晋级环境的保护规则，记录收据摘要。核对公开说明、安装包和私库镜像可拉取性。仅在均通过后由拥有者在 GitHub 界面发布正式版。发布会锁定标签和附件。此后 [晋级任务](../.github/workflows/promote.yml) 仅响应 `published`，核实拥有者身份、受保护的稳定标签、主线祖先、同一提交两个原生检查和准备证明后自动签发。已有有效晋级证明时重跑只做验证。检查结果时执行 `python3 -I -B ops/github_release.py verify-published <同一发行ID> <同一提交>`。要求收据摘要与草稿一致，并通过额外的 `promotion.json` 证明。验证锁定准确工作流、标签和源提交，拒绝自托管签发。GitHub 自动生成的不可变发行证明不能替代上述自定义证明。
 5. `authorize` 在 `production` 中只使用作业的短期 GitHub 身份，不引用任何环境机密，也不授予查询机密管理设置的权限。发布前的管理员预检与草稿复核负责确认此环境没有机密，须限制设置变更并在变更后重新核对。正式版发布和晋级验证通过后，由独立受限控制器拉取。先检查私库摘要、资源和默认模式的恢复点或[无备份模式的两卷证据](ORIGINAL.md)，再切换、复开和检查实际业务，最后才进入私人商店。首次安装、暂停、撤版和回退按[服务运维步骤](README.md)执行。应用短验和注册表短验不能替代真实共享机器上的准入核查。

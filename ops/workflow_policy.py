@@ -272,19 +272,41 @@ def others(check, prepare, archive):
         },
     )
     no_secrets({k: v for k, v in prepare.items() if k != "jobs"})
+    temp = "${{ runner.temp }}/verified/"
+    arch = "${{ matrix.arch }}"
+    upload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    download = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+    def artifact(name, path, **extra):
+        return {"uses": upload, "with": {
+            "name": name, "path": path, "if-no-files-found": "error",
+            "retention-days": "1", **extra,
+        }}
+    allowed = {
+        "image": [
+            artifact("sealed-" + arch, temp + "image.age", archive="true", **{"compression-level": "0"}),
+            artifact(arch, temp + arch + "/image.json\n" + temp + arch + "/sbom-" + arch + ".json\n"),
+        ],
+        "index": [artifact("index", temp + "index/oci.json")],
+    }
     for name, job in prepare["jobs"].items():
         no_secrets({k: v for k, v in job.items() if k != "steps"})
         users = [s for s in job["steps"] if SECRET.search(json.dumps(s))]
-        if name not in ("image", "index"):
+        uploads = [s for s in job["steps"] if "upload-artifact@" in s.get("uses", "")]
+        require(uploads == allowed.get(name, []), "unexpected handoff artifact")
+        downloads = [s for s in job["steps"] if "download-artifact@" in s.get("uses", "")]
+        names = {"index": ["amd64", "arm64"], "draft": ["amd64", "arm64", "index"]}.get(name, [])
+        require(downloads == [
+            {"uses": download, "with": {
+                "name": a, "path": temp + a, "digest-mismatch": "error"
+            }} for a in names
+        ], "only named current-run metadata may enter protected jobs")
+        if name != "index":
             require(not users, "unprivileged stage gained secrets")
             continue
-        suffix = '"$ARCH"' if name == "image" else "index"
-        timeout = {"timeout-minutes": "22"} if name == "image" else {}
         require(
             len(users) == 1
-            and set(users[0]) == {"name", "env", "run"} | set(timeout)
-            and all(users[0][key] == value for key, value in timeout.items())
-            and users[0]["run"] == "python3 -I -B ops/push_image.py " + suffix
+            and set(users[0]) == {"name", "env", "run"}
+            and users[0]["run"] == "python3 -I -B ops/push_image.py index"
             and users[0]["env"]
             == {
                 "LANTERN_OCI_HOST": "${{ secrets.LANTERN_OCI_HOST }}",

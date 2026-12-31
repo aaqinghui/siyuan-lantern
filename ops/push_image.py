@@ -1,7 +1,8 @@
-"""Forward exactly the locally tested native export to one private OCI registry."""
+"""Bind the tested native export to public metadata; verify the imported index."""
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import os
@@ -21,10 +22,10 @@ from contract import (
     require,
     sha,
 )
-from registry import MAX_BLOB, MAX_JSON, configured, digest
+from registry import MAX_BLOB, MAX_JSON, configured, digest, manifest
 
 
-def image_bytes(archive, arch, tested_id=None):
+def image_bytes(archive, arch, tested_id=None, proof_out=None):
     # The Docker and OCI containers can differ. The tested configuration and
     # each uncompressed filesystem layer must be byte-identical.
     require(0 < len(archive) <= MAX_BLOB, "unexpected image export size")
@@ -54,7 +55,10 @@ def image_bytes(archive, arch, tested_id=None):
                 and "blobs/sha256/" + tested_id[7:] in tar.getnames(),
                 "smoke image not present in verified export",
             )
-            desc = parse_json(read("blobs/sha256/" + tested_id[7:], MAX_JSON))
+            original = read("blobs/sha256/" + tested_id[7:], MAX_JSON)
+            if proof_out is not None:
+                proof_out["manifest"] = base64.b64encode(original).decode("ascii")
+            desc = parse_json(original)
             require(
                 desc.get("schemaVersion") == 2
                 and desc.get("config", {}).get("digest") == digest(config)
@@ -134,24 +138,26 @@ def records(folder, commit):
     return result
 
 
-def tested_bytes(arch):
+def tested_bytes(arch, proof_out=None):
     require(arch in ("amd64", "arm64"), "invalid architecture")
     src = Path("platform/artifacts")
     archive = (src / ("lantern-" + arch + ".tar")).read_bytes()
     proof = (src / ("tested-" + arch + ".sha256")).read_text().splitlines()
     require(len(proof) == 2 and sha(archive) == proof[0], "tested export changed")
-    return image_bytes(archive, arch, proof[1])
+    if proof_out is not None:
+        proof_out.update(export=proof[0], tested_id=proof[1])
+    return image_bytes(archive, arch, proof[1], proof_out)
 
 
-def stage(arch, registry, commit, folder):
+def stage(arch, commit, folder):
     src = Path("platform/artifacts")
-    config, layers = tested_bytes(arch)
+    proof = {}
+    config, layers = tested_bytes(arch, proof)
     name = "sbom-" + arch + ".json"
     bill = (src / name).read_bytes()
     require(parse_json(bill)["arch"] == arch, "SBOM mismatch")
     package = sha(Path("platform/package.zip").read_bytes())
-    registry.check()
-    raw = registry.publish(config, layers, reverse=arch == "arm64")
+    raw = manifest(config, layers)
     out = folder / arch
     out.mkdir(parents=True)
     (out / name).write_bytes(bill)
@@ -168,12 +174,13 @@ def stage(arch, registry, commit, folder):
             }
         )
     )
+    return config, layers, proof
 
 
 def join(registry, commit, folder):
     verified = records(folder, commit)
     registry.check()
-    raw = registry.join(verified)
+    raw = registry.join(verified, verify_only=True)
     out = folder / "index"
     out.mkdir()
     (out / "oci.json").write_bytes(raw)
@@ -186,10 +193,7 @@ if __name__ == "__main__":
             sys.exit(0)
         commit = stable_context(os.environ)
         folder = Path(os.environ["RUNNER_TEMP"], "verified")
-        registry = configured()
-        if sys.argv[1] == "index":
-            join(registry, commit, folder)
-        else:
-            stage(sys.argv[1], registry, commit, folder)
+        require(sys.argv[1:] == ["index"], "only readback is permitted")
+        join(configured(), commit, folder)
     except Exception:
         sys.exit("Private image verification or transfer failed. No fallback.")

@@ -38,25 +38,24 @@ PUBLISHER = "lantern-publisher"
 MARKER = "private-check-v1"
 CONTROL_TIMEOUT = 60
 SEND_BLOCK = 64 << 10
-MIN_UPLOAD_RATE = 12 << 10
-MAX_UPLOAD_SECONDS = 12 * 60
+MIN_TRANSFER_RATE = 8 << 10
+MAX_TRANSFER_SECONDS = 1100
 
 
 class TransportFailure(Refuse):
     """A write may have reached the registry even when its response was lost."""
 
 
-def upload_budget(size, *, native=True):
-    """One absolute budget for the authenticated payload and first response."""
-    # Event delivery retains its separate original rate and ceiling.
-    rate, cap = (MIN_UPLOAD_RATE, MAX_UPLOAD_SECONDS) if native else (16 << 10, 600)
-    return min(cap, CONTROL_TIMEOUT + (size + rate - 1) // rate)
+def transfer_budget(size):
+    """Separate fixed budgets for the PUT and its authenticated GET."""
+    seconds = (size + MIN_TRANSFER_RATE - 1) // MIN_TRANSFER_RATE
+    return min(MAX_TRANSFER_SECONDS, CONTROL_TIMEOUT + seconds)
 
 
 def time_left(deadline):
     left = deadline - time.monotonic()
     if left <= 0:
-        raise TransportFailure("private upload deadline expired; verify receipt first")
+        raise TransportFailure("private transfer deadline expired; verify receipt first")
     return left
 
 
@@ -167,6 +166,8 @@ class Registry:
         put_digest=None,
     ):
         require(path == "/v2/" or path.startswith(self.base), "wrong repository")
+        if self.base == BASE and os.environ.get("GITHUB_ACTIONS") == "true":
+            require(method in ("HEAD", "GET"), "hosted image writes forbidden")
         headers = {
             "Accept": MANIFEST + ", " + INDEX + ", */*",
             "Accept-Encoding": "identity",
@@ -193,15 +194,20 @@ class Registry:
                 # Connect (including TLS) under the ordinary control timeout.
                 conn.connect()
                 transport = conn.sock
-                deadline = time.monotonic() + upload_budget(
-                    len(body), native=self.base == BASE
-                )
+                deadline = time.monotonic() + transfer_budget(len(body))
                 headers["Content-Length"] = str(len(body))
                 body = payload_blocks(body, transport, deadline)
             conn.request(method, path, body=body, headers=headers)
             if deadline is not None:
                 # The kernel may still have queued payload bytes when send returns.
                 transport.settimeout(time_left(deadline))
+            read_blob = (
+                method == "GET" and auth and path.startswith(self.base + "blobs/")
+                and limit > SEND_BLOCK
+            )
+            if read_blob:
+                transport = conn.sock
+                deadline = time.monotonic() + transfer_budget(limit)
             response = conn.getresponse()
             fields = response.headers
             for field in ("Location", "Docker-Content-Digest", "WWW-Authenticate"):
@@ -212,9 +218,21 @@ class Registry:
                 # A refusal is final even if the deadline expires now or the
                 # response body stalls while another runner writes this blob.
                 check_blob_reply(response.status, fields, put_digest, reuse=True)
-            if deadline is not None:
-                transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
-            data = response.read(limit + 1)
+            if read_blob and response.status == 200:
+                # A socket timeout limits inactivity, not a slow, steady stream.
+                # read1 returns after at most one underlying read per iteration.
+                buf = bytearray()
+                while len(buf) <= limit and not response.isclosed():
+                    transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
+                    block = response.read1(min(SEND_BLOCK, limit + 1 - len(buf)))
+                    if not block:
+                        break
+                    buf.extend(block)
+                data = bytes(buf)
+            else:
+                if deadline is not None:
+                    transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
+                data = response.read(limit + 1)
             if deadline is not None:
                 time_left(deadline)
             require(len(data) <= limit, "registry response too large")
@@ -392,7 +410,7 @@ class Registry:
         self._manifest("native-" + sha(raw), raw, MANIFEST)
         return raw
 
-    def join(self, records):
+    def join(self, records, *, verify_only=False):
         require(self._checked, "private repository not verified")
         raw = index_bytes(records)
         for arch, row in records.items():
@@ -409,7 +427,15 @@ class Registry:
                 cfg["os"] == "linux" and cfg["architecture"] == arch,
                 "wrong native image",
             )
-        self._manifest("reviewed-" + sha(raw), raw, INDEX)
+        name = "reviewed-" + sha(raw)
+        if verify_only:
+            require(
+                self.get(BASE + "manifests/" + name, digest(raw))
+                == self.get(BASE + "manifests/" + digest(raw), digest(raw)) == raw,
+                "imported index differs from the tested platforms",
+            )
+        else:
+            self._manifest(name, raw, INDEX)
         return raw
 
 

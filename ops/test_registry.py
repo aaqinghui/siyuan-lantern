@@ -326,6 +326,7 @@ class PrivateRegistryTests(TestCase):
                 self.subTest(status=status, header=header),
                 patch.object(r, "request", side_effect=concurrent),
                 patch("registry.http.client.HTTPSConnection") as connection,
+                patch.dict(os.environ, GITHUB_ACTIONS="false"),  # simulated local import
             ):
                 reply = connection.return_value.getresponse.return_value
                 reply.status = status
@@ -420,11 +421,12 @@ class PrivateRegistryTests(TestCase):
                 path = Path("platform/artifacts/lantern-amd64.tar")
                 path.write_bytes(path.read_bytes() + b"changed")
                 with self.assertRaises(Refuse):
-                    stage("amd64", r, SHA, folder)
+                    stage("amd64", SHA, folder)
                 self.assertFalse(r.writes)
                 build_fixture("amd64")
                 for arch in ("amd64", "arm64"):
-                    stage(arch, r, SHA, folder)
+                    cfg, layers, _ = stage(arch, SHA, folder)
+                    r.publish(cfg, layers)
                 r.writes.clear()
                 row_path = folder / "amd64/image.json"
                 row = json.loads(row_path.read_bytes())
@@ -478,8 +480,8 @@ class PrivateRegistryTests(TestCase):
         others(check, prepare, archive)
         promotion(promote)
         changed = copy.deepcopy(prepare)
-        step = next(s for s in changed["jobs"]["image"]["steps"] if "timeout-minutes" in s)
-        step["timeout-minutes"] = "25"
+        step = next(s for s in changed["jobs"]["image"]["steps"] if "upload-artifact@" in s.get("uses", ""))
+        step["with"]["path"] = "platform/artifacts/*"
         with self.assertRaises(Refuse):
             others(check, changed, archive)
         policy = prepare["jobs"]["check"]["if"]
@@ -492,6 +494,8 @@ class PrivateRegistryTests(TestCase):
                 for s in job["steps"]
                 if "actions/upload-artifact@" in s.get("uses", "")
             ]
+            if name == "image":
+                self.assertEqual(uploads.pop(0)["with"]["path"], "${{ runner.temp }}/verified/image.age")
             self.assertEqual(len(uploads), 1)
             allowed = (
                 [

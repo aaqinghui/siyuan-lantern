@@ -21,8 +21,9 @@ PR = "/actions/workflows/check.yml/runs?event=pull_request&head_sha="
 
 
 # Only the immediate predecessor in an authenticated event may use the old jobs.
-PREVIOUS_060 = "e7aa4600f15f95efc9e0ae856bebcd3792db1899"
-TREE_060 = "fa7e3b35cee15407bc67c9d1db66367efe35340d"
+PREVIOUS_053 = "39f569ab3ba1110aa7a1c2af8bb5c30b74007768"
+RUN_053 = 52940749851
+TREE_053 = "a4225f8d7e5c89b12c62a067f6e0b4843c658e30"
 
 
 def evidence(api, commit, base=None, *, predecessor=None):
@@ -81,13 +82,13 @@ def evidence(api, commit, base=None, *, predecessor=None):
             "required CI job or step did not pass",
         )
 
-    if predecessor == "0.6.0":
+    if predecessor == "0.5.3":
         require(
-            base is None and commit == PREVIOUS_060
+            base is None and commit == PREVIOUS_053 and run["id"] == RUN_053
             and run["head_commit"]["id"] == commit
-            and run["head_commit"]["tree_id"] == TREE_060
+            and run["head_commit"]["tree_id"] == TREE_053
             and len(jobs) == 2 and set(active) == CONTEXTS,
-            "unrecognized v0.6.0 predecessor",
+            "unrecognized v0.5.3 predecessor",
         )
         for arch, host in HOSTS.items():
             name = f"verify ({arch}, {host})"

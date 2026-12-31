@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from ci import CHECK_ID, HOSTS, MAIN, OWNER_ID, PR, check_approved_run, matching_pr
-from ci import PREVIOUS_060, TREE_060, evidence
+from ci import PREVIOUS_053, RUN_053, TREE_053, evidence
 from contract import ASSETS, REPO, REPOSITORY_ID, Refuse, canonical
 from deliver_event import collect
 from workflow_policy import workflow
@@ -60,14 +60,17 @@ def fixture(commit=MERGE, *, pr=False, reuse=True):
 
 class PredecessorTests(TestCase):
     def setUp(self):
-        self.data = fixture(PREVIOUS_060)
-        self.run_row = self.data[MAIN + PREVIOUS_060]["workflow_runs"][0]
-        self.run_row["head_commit"] = {"id": PREVIOUS_060, "tree_id": TREE_060}
-        listing = self.data["/actions/runs/44/jobs"]
+        self.data = fixture(PREVIOUS_053)
+        self.run_row = self.data[MAIN + PREVIOUS_053]["workflow_runs"][0]
+        self.run_row["head_commit"] = {"id": PREVIOUS_053, "tree_id": TREE_053}
+        self.run_row["id"] = RUN_053
+        listing = self.data.pop("/actions/runs/44/jobs")
+        self.data[f"/actions/runs/{RUN_053}/jobs"] = listing
         self.jobs = listing["jobs"]
         self.jobs.pop()  # No evidence job before the change.
         listing["total_count"] = 2
         for job, arch in zip(self.jobs, HOSTS):
+            job["run_id"] = RUN_053
             job["steps"] = [
                 dict(name="Run bash ops/check.sh", conclusion="success"),
                 dict(name=f'Run bash ops/native.sh "{arch}"', conclusion="success"),
@@ -89,16 +92,16 @@ class PredecessorTests(TestCase):
         gh.verify.assert_called_once_with(*bundle)
         self.assertEqual(row["commit"], commit)
 
-    def test_only_signed_direct_previous_060_uses_old_jobs(self):
+    def test_only_signed_direct_previous_053_uses_old_jobs(self):
         self.collect_release(fixture(), MERGE, "0.6.1")
-        self.collect_release(self.data, PREVIOUS_060, "0.6.0", "0.6.0")
+        self.collect_release(self.data, PREVIOUS_053, "0.5.3", "0.5.3")
         self.collect_release(fixture(), MERGE, "0.6.1", "0.6.1")
-        self.assertFalse(check_approved_run(self.data.__getitem__, PREVIOUS_060))
-        for version, previous in (("0.6.0", None), ("0.6.1", "0.6.0"), ("0.6.1", "0.6.1")):
+        self.assertFalse(check_approved_run(self.data.__getitem__, PREVIOUS_053))
+        for version, previous in (("0.5.3", None), ("0.6.1", "0.5.3"), ("0.6.0", "0.6.0"), ("0.6.1", "0.6.1")):
             with self.assertRaises(Refuse):
-                self.collect_release(self.data, PREVIOUS_060, version, previous)
+                self.collect_release(self.data, PREVIOUS_053, version, previous)
         with self.assertRaises(Refuse):
-            self.collect_release(fixture(), MERGE, "0.6.0", "0.6.0")
+            self.collect_release(fixture(), MERGE, "0.5.3", "0.5.3")
 
     def test_predecessor_rejects_wrong_tree_attempt_and_changed_legacy_checks(self):
         for obj, change in (
@@ -111,7 +114,7 @@ class PredecessorTests(TestCase):
             (self.jobs[1], {"steps": self.jobs[1]["steps"] * 2}),
         ):
             with patch.dict(obj, change), self.assertRaises(Refuse):
-                evidence(self.data.__getitem__, PREVIOUS_060, predecessor="0.6.0")
+                evidence(self.data.__getitem__, PREVIOUS_053, predecessor="0.5.3")
 
 
 class CI(TestCase):

@@ -40,7 +40,7 @@ jobs:
     permissions:
       contents: read
     environment: private-package
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -76,12 +76,22 @@ jobs:
         run: bash ops/native.sh "$ARCH" release
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-      - name: Verify private channel and transfer tested image
-        timeout-minutes: 22
+      - name: Seal the exact smoke-tested configuration and layers
         env:
-          LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
-          LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
-        run: python3 -I -B ops/push_image.py "$ARCH"
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          GOBIN: ${{ runner.temp }}/tools
+          GOSUMDB: sum.golang.org
+        run: |
+          go install filippo.io/age/cmd/age@v1.2.1
+          PATH="$GOBIN:$PATH" python3 -I -B ops/handoff.py seal "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sealed-${{ matrix.arch }}
+          path: ${{ runner.temp }}/verified/image.age
+          archive: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.arch }}
@@ -103,8 +113,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: ${{ runner.temp }}/verified
-      - name: Bind and verify both native manifest digests
+          name: amd64
+          path: ${{ runner.temp }}/verified/amd64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arm64
+          path: ${{ runner.temp }}/verified/arm64
+          digest-mismatch: error
+      - name: Read back the independently imported manifests, configs and index
         env:
           LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
           LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
@@ -135,7 +152,19 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: ${{ runner.temp }}/verified
+          name: amd64
+          path: ${{ runner.temp }}/verified/amd64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arm64
+          path: ${{ runner.temp }}/verified/arm64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: index
+          path: ${{ runner.temp }}/verified/index
+          digest-mismatch: error
       - name: Recheck deterministic ZIP and exact platform digests
         env:
           TZ: UTC
