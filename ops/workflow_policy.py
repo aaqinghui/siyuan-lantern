@@ -279,9 +279,11 @@ def others(check, prepare, archive):
             require(not users, "unprivileged stage gained secrets")
             continue
         suffix = '"$ARCH"' if name == "image" else "index"
+        timeout = {"timeout-minutes": "22"} if name == "image" else {}
         require(
             len(users) == 1
-            and set(users[0]) == {"name", "env", "run"}
+            and set(users[0]) == {"name", "env", "run"} | set(timeout)
+            and all(users[0][key] == value for key, value in timeout.items())
             and users[0]["run"] == "python3 -I -B ops/push_image.py " + suffix
             and users[0]["env"]
             == {

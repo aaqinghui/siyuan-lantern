@@ -151,7 +151,7 @@ def stage(arch, registry, commit, folder):
     require(parse_json(bill)["arch"] == arch, "SBOM mismatch")
     package = sha(Path("platform/package.zip").read_bytes())
     registry.check()
-    raw = registry.publish(config, layers)
+    raw = registry.publish(config, layers, reverse=arch == "arm64")
     out = folder / arch
     out.mkdir(parents=True)
     (out / name).write_bytes(bill)

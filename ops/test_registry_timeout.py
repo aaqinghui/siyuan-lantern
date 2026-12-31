@@ -84,7 +84,10 @@ class UploadTimeout(TestCase):
             return client.request(method, path, body=data, media=media)
 
     def test_measured_rates_fit_one_fixed_length_put(self):
-        for size, rate in ((7435543, 25717), (6896384, 18357)):
+        for size, rate in (
+            (7435543, 25717), (6896384, 18357),
+            (7435543, 12 * 1024), (6896384, 12 * 1024),
+        ):
             with self.subTest(size=size):
                 wire = Wire(rate=rate, ack_delay=5)
                 data = b"v" * size
@@ -119,6 +122,10 @@ class UploadTimeout(TestCase):
 
     def test_control_calls_do_not_acquire_blob_budget(self):
         self.assertEqual(upload_budget(MAX_BLOB), MAX_UPLOAD_SECONDS)
+        self.assertEqual(upload_budget(7435543), 666)
+        self.assertEqual(upload_budget(6896384), 622)
+        self.assertEqual(upload_budget(7435543, native=False), 514)
+        self.assertEqual(upload_budget(MAX_BLOB, native=False), 600)
         for method, path, media, size in [
             ("GET", "/v2/", None, 0),
             ("POST", BASE + "blobs/uploads/", None, 0),

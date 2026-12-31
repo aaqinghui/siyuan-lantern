@@ -77,6 +77,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
       - name: Verify private channel and transfer tested image
+        timeout-minutes: 22
         env:
           LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
           LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}

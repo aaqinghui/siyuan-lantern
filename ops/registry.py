@@ -38,22 +38,25 @@ PUBLISHER = "lantern-publisher"
 MARKER = "private-check-v1"
 CONTROL_TIMEOUT = 60
 SEND_BLOCK = 64 << 10
-MIN_UPLOAD_RATE = 16 << 10
-MAX_UPLOAD_SECONDS = 600
+MIN_UPLOAD_RATE = 12 << 10
+MAX_UPLOAD_SECONDS = 12 * 60
 
 
-def upload_budget(size):
+class TransportFailure(Refuse):
+    """A write may have reached the registry even when its response was lost."""
+
+
+def upload_budget(size, *, native=True):
     """One absolute budget for the authenticated payload and first response."""
-    return min(
-        MAX_UPLOAD_SECONDS,
-        CONTROL_TIMEOUT + (size + MIN_UPLOAD_RATE - 1) // MIN_UPLOAD_RATE,
-    )
+    # Event delivery retains its separate original rate and ceiling.
+    rate, cap = (MIN_UPLOAD_RATE, MAX_UPLOAD_SECONDS) if native else (16 << 10, 600)
+    return min(cap, CONTROL_TIMEOUT + (size + rate - 1) // rate)
 
 
 def time_left(deadline):
     left = deadline - time.monotonic()
     if left <= 0:
-        raise Refuse("private upload deadline expired; verify receipt before any retry")
+        raise TransportFailure("private upload deadline expired; verify receipt first")
     return left
 
 
@@ -68,6 +71,21 @@ def payload_blocks(data, transport, deadline):
 
 def digest(raw):
     return "sha256:" + sha(raw)
+
+
+def check_blob_reply(code, headers, expected, *, reuse):
+    received = headers.get("Docker-Content-Digest")
+    require(
+        not headers.get("WWW-Authenticate")
+        and (
+            (code == 201 and received == expected)
+            or (
+                reuse and (code == 408 or 500 <= code < 600)
+                and received in (None, expected) and not headers.get("Location")
+            )
+        ),
+        "blob acknowledgement rejected",
+    )
 
 
 def descriptor(media, raw):
@@ -145,7 +163,8 @@ class Registry:
         self._checked = False
 
     def request(
-        self, method, path, *, auth=True, body=None, media=None, limit=MAX_JSON
+        self, method, path, *, auth=True, body=None, media=None, limit=MAX_JSON,
+        put_digest=None,
     ):
         require(path == "/v2/" or path.startswith(self.base), "wrong repository")
         headers = {
@@ -174,7 +193,9 @@ class Registry:
                 # Connect (including TLS) under the ordinary control timeout.
                 conn.connect()
                 transport = conn.sock
-                deadline = time.monotonic() + upload_budget(len(body))
+                deadline = time.monotonic() + upload_budget(
+                    len(body), native=self.base == BASE
+                )
                 headers["Content-Length"] = str(len(body))
                 body = payload_blocks(body, transport, deadline)
             conn.request(method, path, body=body, headers=headers)
@@ -182,20 +203,26 @@ class Registry:
                 # The kernel may still have queued payload bytes when send returns.
                 transport.settimeout(time_left(deadline))
             response = conn.getresponse()
-            if deadline is not None:
-                transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
             fields = response.headers
             for field in ("Location", "Docker-Content-Digest", "WWW-Authenticate"):
                 require(
                     len(fields.get_all(field, [])) <= 1, "ambiguous registry response"
                 )
+            if put_digest is not None:
+                # A refusal is final even if the deadline expires now or the
+                # response body stalls while another runner writes this blob.
+                check_blob_reply(response.status, fields, put_digest, reuse=True)
+            if deadline is not None:
+                transport.settimeout(min(CONTROL_TIMEOUT, time_left(deadline)))
             data = response.read(limit + 1)
             if deadline is not None:
                 time_left(deadline)
             require(len(data) <= limit, "registry response too large")
             return response.status, fields, data
+        except ssl.SSLCertVerificationError:
+            raise Refuse("private registry certificate rejected") from None
         except (OSError, http.client.HTTPException):
-            raise Refuse("private registry transport failed") from None
+            raise TransportFailure("private registry transport failed") from None
         finally:
             conn.close()
 
@@ -263,21 +290,56 @@ class Registry:
         )
         return u.path + "?" + (u.query + "&" if u.query else "") + "digest=" + expected
 
-    def _blob(self, data):
+    def _present(self, path, expected, data):
+        # publish() has already challenged every destination anonymously.
+        # A single authenticated GET both detects and verifies an existing blob.
+        code, headers, raw = self.request("GET", path, limit=max(4096, len(data)))
+        if code == 404:
+            try:
+                payload = parse_json(raw) if len(raw) <= 4096 else None
+            except ValueError:
+                raise Refuse("invalid registry miss") from None
+            errors = payload.get("errors") if isinstance(payload, dict) else None
+            require(
+                isinstance(errors, list) and len(errors) == 1
+                and isinstance(errors[0], dict) and errors[0].get("code") == "BLOB_UNKNOWN"
+                and errors[0].get("detail") in (None, expected)
+                and headers.get("Docker-Content-Digest") in (None, expected)
+                and not headers.get("WWW-Authenticate") and not headers.get("Location"),
+                "unconfirmed registry miss",
+            )
+            return False
+        require(
+            code == 200 and headers.get("Docker-Content-Digest") == expected
+            and raw == data,
+            "existing blob differs from tested bytes",
+        )
+        return True
+
+    def _blob(self, data, *, reuse=False):
         require(0 < len(data) <= MAX_BLOB, "invalid OCI blob size")
         expected = digest(data)
         path = self.base + "blobs/" + expected
+        if reuse:
+            require(self._checked and self.base == BASE, "unverified blob repository")
+            if self._present(path, expected, data):
+                return
         self.denied(path)
         code, headers, _ = self.request("POST", self.base + "blobs/uploads/", body=b"")
         require(code == 202, "registry upload session refused")
         endpoint = self._upload_path(headers.get("Location"), expected)
-        code, headers, _ = self.request(
-            "PUT", endpoint, body=data, media="application/octet-stream"
-        )
-        require(
-            code == 201 and headers.get("Docker-Content-Digest") == expected,
-            "blob acknowledgement missing",
-        )
+        try:
+            code, headers, _ = self.request(
+                "PUT", endpoint, body=data, media="application/octet-stream",
+                put_digest=expected if reuse else None,
+            )
+        except TransportFailure:
+            if not reuse:
+                raise
+            # The one ordinary byte-for-byte readback below resolves a lost
+            # acknowledgement. Even a 404 here must never start another PUT.
+        else:
+            check_blob_reply(code, headers, expected, reuse=reuse)
         require(self.get(path, expected, len(data)) == data, "blob verification failed")
 
     def _manifest(self, name, raw, media):
@@ -314,16 +376,19 @@ class Registry:
         self._manifest(MARKER, raw, MANIFEST)
         self.check()
 
-    def publish(self, config, layers):
+    def publish(self, config, layers, *, reverse=False):
         require(self._checked and layers, "private repository not verified")
         raw = manifest(config, layers)
         # Check every future destination before sending the first private byte.
         self.denied(BASE + "manifests/native-" + sha(raw))
         self.denied(BASE + "manifests/" + digest(raw))
-        for blob in (config, *layers):
-            self.denied(BASE + "blobs/" + digest(blob))
-        for blob in (config, *layers):
-            self._blob(blob)
+        # Walk from opposite ends on the two runners to reduce races on shared
+        # layers. The manifest always retains the tested order and multiplicity.
+        blobs = {digest(blob): blob for blob in (config, *layers)}
+        for expected in blobs:
+            self.denied(BASE + "blobs/" + expected)
+        for expected in (reversed(blobs) if reverse else blobs):
+            self._blob(blobs[expected], reuse=True)
         self._manifest("native-" + sha(raw), raw, MANIFEST)
         return raw
 

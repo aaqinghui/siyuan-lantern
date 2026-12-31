@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import gzip
+from http.client import HTTPMessage
 import io
 import json
 import os
 from pathlib import Path
 import tarfile
 import tempfile
+from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 
 from contract import REPO, REPOSITORY_ID, Refuse, canonical, registry_repository, sha
 from host import Host
 from push_image import image_bytes, join, stable_context, stage
-from registry import BASE, CHALLENGE, MARKER, Registry, digest, marker
+from registry import (
+    BASE, CHALLENGE, MARKER, Registry, TransportFailure, digest, manifest, marker,
+)
 from test_release import ROOT, RAW, SHA, V
 from workflow_policy import others, promotion, workflow
 
@@ -64,21 +69,35 @@ class SimulatedRegistry(Registry):
         super().__init__("private.registry.test", "x" * 32)
         self.entries = {}
         self.writes = []
+        self.reads = []
         self.challenge = (401, {"WWW-Authenticate": CHALLENGE}, b"")
         self.faults = {}
         self.location = BASE + "blobs/uploads/abc-12?_state=test%3D%3D"
 
-    def request(self, method, path, *, auth=True, body=None, media=None, limit=None):
+    def request(
+        self, method, path, *, auth=True, body=None, media=None, limit=None,
+        put_digest=None,
+    ):
         if method in ("PUT", "POST"):
             self.writes.append((method, path))
+        if auth and method == "GET":
+            self.reads.append(path)
         if (auth, method, path) in self.faults:
-            return self.faults[auth, method, path]
+            result = self.faults[auth, method, path]
+            if isinstance(result, Exception):
+                raise result
+            return result
         if not auth:
             return self.challenge
         if path == "/v2/":
             return 200, {"Docker-Distribution-Api-Version": "registry/2.0"}, b"{}"
         if method == "GET":
             if path not in self.entries:
+                if path.startswith(BASE + "blobs/"):
+                    return 404, {}, canonical({"errors": [{
+                        "code": "BLOB_UNKNOWN", "message": "blob unknown to registry",
+                        "detail": path.split("/")[-1],
+                    }]})
                 return 404, {}, b""
             data = self.entries[path]
             return 200, {"Docker-Content-Digest": digest(data)}, data
@@ -101,6 +120,7 @@ def approved():
     with patch.dict(os.environ, {}, clear=True):
         r.initialize_marker(r.host)
     r.writes.clear()
+    r.reads.clear()
     return r
 
 
@@ -211,8 +231,140 @@ class PrivateRegistryTests(TestCase):
                 )
             with self.assertRaises(Refuse):
                 r.publish(b"cfg", [b"item"])
-            self.assertEqual(sum(m == "POST" for m, _ in r.writes), 1)
+            self.assertEqual(sum(m == "POST" for m, _ in r.writes), 1 if bad else 0)
             self.assertFalse(any("/manifests/" in p for _, p in r.writes))
+
+    def test_resume_only_missing_digests_and_read_each_payload_once(self):
+        r = approved()
+        config, first, second, third = b"cfg", b"first", b"second", b"third"
+        layers = [first, second, third, first]
+        for blob in (config, first, second):
+            r.entries[BASE + "blobs/" + digest(blob)] = blob
+        for attempt in range(2):
+            r.writes.clear()
+            r.reads.clear()
+            self.assertEqual(r.publish(config, layers), manifest(config, layers))
+            writes = [(m, p) for m, p in r.writes if "/blobs/" in p]
+            self.assertEqual([m for m, _ in writes], ["POST", "PUT"] if not attempt else [])
+            if not attempt:
+                self.assertTrue(writes[-1][1].endswith("digest=" + digest(third)))
+            for blob in (config, first, second, third):
+                # A missing blob gets one 404 and one full readback.
+                self.assertEqual(r.reads.count(BASE + "blobs/" + digest(blob)),
+                                 1 + int(blob == third and not attempt))
+
+    def test_miss_requires_authenticated_blob_unknown_only(self):
+        path = BASE + "blobs/" + digest(b"cfg")
+        missing = canonical({"errors": [{"code": "BLOB_UNKNOWN"}]})
+        for reply in (
+            TransportFailure("connection lost"), (404, {}, b""),
+            (404, {}, canonical({"errors": [{"code": "DENIED"}]})),
+            (404, {}, canonical({"errors": [{"code": "BLOB_UNKNOWN", "detail": "other"}]})),
+            (404, {"WWW-Authenticate": CHALLENGE}, missing),
+            (404, {"Docker-Content-Digest": digest(b"other")}, missing),
+            (200, {"Docker-Content-Digest": digest(b"other")}, b"cfg"),
+            *((code, {}, missing) for code in (301, 401, 403, 429, 500, 503)),
+        ):
+            r = approved()
+            r.faults[True, "GET", path] = reply
+            with self.assertRaises(Refuse):
+                r.publish(b"cfg", [b"layer"])
+            self.assertFalse(r.writes)
+
+    def test_lost_put_probes_once_never_replays_and_requires_exact_content(self):
+        for result in ("landed", "gateway", "missing", "changed", "denied"):
+            r = approved()
+            request = r.request
+            path = BASE + "blobs/" + digest(b"layer")
+
+            def interrupted(method, url, **kw):
+                reply = request(method, url, **kw)
+                if method == "PUT" and kw.get("body") == b"layer":
+                    if result == "gateway":
+                        return 504, {}, b""
+                    if result == "missing":
+                        del r.entries[path]
+                    if result == "changed":
+                        r.entries[path] = b"wrong"
+                    if result == "denied":
+                        return 403, {}, b""
+                    raise TransportFailure("lost response")
+                return reply
+
+            with patch.object(r, "request", side_effect=interrupted):
+                if result in ("landed", "gateway"):
+                    self.assertEqual(r.publish(b"cfg", [b"layer"]), manifest(b"cfg", [b"layer"]))
+                else:
+                    with self.assertRaises(Refuse):
+                        r.publish(b"cfg", [b"layer"])
+                    self.assertFalse(any("/manifests/" in p for _, p in r.writes))
+            self.assertEqual(r.reads.count(path), 1 if result == "denied" else 2)
+            self.assertEqual(sum(m == "PUT" and p.endswith(digest(b"layer")) for m, p in r.writes), 1)
+            if result == "missing":
+                r.writes.clear()
+                r.publish(b"cfg", [b"layer"])
+                self.assertEqual(sum(m == "POST" for m, _ in r.writes), 1)
+
+    def test_explicit_put_rejection_survives_body_timeout_and_concurrent_writer(self):
+        layer = b"v" * 70000
+        path = BASE + "blobs/" + digest(layer)
+        for status, header in (
+            (401, None), (403, None), (429, None), (201, digest(b"other")),
+            (201, None), (503, digest(b"other")),
+        ):
+            r = approved()
+            request = r.request
+
+            def concurrent(method, url, **kw):
+                if method == "PUT" and kw.get("body") == layer:
+                    # Another runner stores identical bytes after our initial miss.
+                    r.entries[path] = layer
+                    return Registry.request(r, method, url, **kw)
+                return request(method, url, **kw)
+
+            with (
+                self.subTest(status=status, header=header),
+                patch.object(r, "request", side_effect=concurrent),
+                patch("registry.http.client.HTTPSConnection") as connection,
+            ):
+                reply = connection.return_value.getresponse.return_value
+                reply.status = status
+                reply.headers = HTTPMessage()
+                if header:
+                    reply.headers["Docker-Content-Digest"] = header
+                reply.read.side_effect = TimeoutError("body stalled after explicit reply")
+                with self.assertRaises(Refuse) as result:
+                    r.publish(b"cfg", [layer])
+                self.assertNotIsInstance(result.exception, TransportFailure)
+                reply.read.assert_not_called()
+                self.assertEqual(r.reads.count(path), 1)
+                self.assertFalse(any("/manifests/" in url for _, url in r.writes))
+
+    def test_independent_architectures_can_overlap_and_share_verified_layers(self):
+        left, right = approved(), approved()
+        right.entries = left.entries
+        both_builds = Barrier(2, timeout=5)
+
+        def publish(client, arch, reverse):
+            request = client.request
+            path = BASE + "blobs/" + digest(arch)
+
+            def overlap(method, url, **kw):
+                if method == "GET" and url == path and kw.get("auth", True) and path not in client.entries:
+                    both_builds.wait()
+                return request(method, url, **kw)
+
+            layers = [b"common-first", arch, b"common-last"]
+            with patch.object(client, "request", side_effect=overlap):
+                raw = client.publish(arch + b"cfg", layers, reverse=reverse)
+            self.assertEqual(raw, manifest(arch + b"cfg", layers))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a = pool.submit(publish, left, b"amd64", False)
+            b = pool.submit(publish, right, b"arm64", True)
+            a.result()
+            b.result()
+        self.assertEqual(sum(m == "POST" for m, _ in left.writes + right.writes), 6)
 
     def test_native_config_and_uncompressed_layer_identity(self):
         for arch in ("amd64", "arm64"):
@@ -325,6 +477,11 @@ class PrivateRegistryTests(TestCase):
         ]
         others(check, prepare, archive)
         promotion(promote)
+        changed = copy.deepcopy(prepare)
+        step = next(s for s in changed["jobs"]["image"]["steps"] if "timeout-minutes" in s)
+        step["timeout-minutes"] = "25"
+        with self.assertRaises(Refuse):
+            others(check, changed, archive)
         policy = prepare["jobs"]["check"]["if"]
         self.assertIn("github.event.created", policy)
         self.assertIn("github.ref_protected", policy)
