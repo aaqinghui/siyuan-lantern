@@ -234,7 +234,15 @@ def others(check, prepare, archive):
         and prepare["permissions"] == archive["permissions"] == {},
         "unexpected workflow defaults",
     )
-    flat_policy(check, {"verify": (READ, None)})
+    inspect = {**READ, "actions": "read"}
+    flat_policy(check, {
+        "evidence": (inspect, None), "test": (READ, None), "verify": (READ, None),
+    })
+    exact_condition(check["jobs"]["evidence"]["if"],
+                    "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+    require(check["jobs"]["verify"]["needs"] == ["evidence", "test"]
+            and check["jobs"]["verify"]["if"] == "always()",
+            "both protected checks must aggregate all results")
     flat_policy(archive, {"archive": ({**READ, "attestations": "read"}, None)})
     require(archive["on"] == {"workflow_dispatch": ""}, "history must be manual only")
     exact_condition(
@@ -257,24 +265,48 @@ def others(check, prepare, archive):
     flat_policy(
         prepare,
         {
-            "check": (READ, None),
+            "check": (inspect, None),
             "image": (READ, "private-package"),
             "index": (READ, "private-package"),
             "draft": (DRAFT, "release-draft"),
         },
     )
     no_secrets({k: v for k, v in prepare.items() if k != "jobs"})
+    temp = "${{ runner.temp }}/verified/"
+    arch = "${{ matrix.arch }}"
+    upload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    download = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+    def artifact(name, path, **extra):
+        return {"uses": upload, "with": {
+            "name": name, "path": path, "if-no-files-found": "error",
+            "retention-days": "1", **extra,
+        }}
+    allowed = {
+        "image": [
+            artifact("sealed-" + arch, temp + "image.age", archive="true", **{"compression-level": "0"}),
+            artifact(arch, temp + arch + "/image.json\n" + temp + arch + "/sbom-" + arch + ".json\n"),
+        ],
+        "index": [artifact("index", temp + "index/oci.json")],
+    }
     for name, job in prepare["jobs"].items():
         no_secrets({k: v for k, v in job.items() if k != "steps"})
         users = [s for s in job["steps"] if SECRET.search(json.dumps(s))]
-        if name not in ("image", "index"):
+        uploads = [s for s in job["steps"] if "upload-artifact@" in s.get("uses", "")]
+        require(uploads == allowed.get(name, []), "unexpected handoff artifact")
+        downloads = [s for s in job["steps"] if "download-artifact@" in s.get("uses", "")]
+        names = {"index": ["amd64", "arm64"], "draft": ["amd64", "arm64", "index"]}.get(name, [])
+        require(downloads == [
+            {"uses": download, "with": {
+                "name": a, "path": temp + a, "digest-mismatch": "error"
+            }} for a in names
+        ], "only named current-run metadata may enter protected jobs")
+        if name != "index":
             require(not users, "unprivileged stage gained secrets")
             continue
-        suffix = '"$ARCH"' if name == "image" else "index"
         require(
             len(users) == 1
             and set(users[0]) == {"name", "env", "run"}
-            and users[0]["run"] == "python3 -I -B ops/push_image.py " + suffix
+            and users[0]["run"] == "python3 -I -B ops/push_image.py index"
             and users[0]["env"]
             == {
                 "LANTERN_OCI_HOST": "${{ secrets.LANTERN_OCI_HOST }}",

@@ -731,7 +731,7 @@ refresh();
           </form>
         </div>
         <p class="license">
-          灯台 0.6.0 ·
+          灯台 0.6.1 ·
           <a href="/admin/NOTICE-ui.txt" target="_blank" rel="noopener"
             >组件许可</a
           >

@@ -19,36 +19,28 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 25
+      actions: read
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26.13.1'
-          package-manager-cache: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.4'
-          cache: false
       - name: Require reviewed main ancestry and stable version
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           python3 -B -c 'import os,json,re; v=json.load(open("platform/package.json"))["version"]; assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",os.environ["GITHUB_REF_NAME"]) and os.environ["GITHUB_REF_NAME"]=="v"+v'
           python3 -B ops/gate.py source
-      - run: bash ops/check.sh
-      - run: |
-          python3 -B ops/gate.py plugin
-          python3 -B ops/gate.py service
-          python3 -B ops/gate.py store
+      - name: Require exact main push evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ops/ci.py main
   image:
     needs: check
     permissions:
       contents: read
     environment: private-package
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -69,22 +61,37 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.27.4'
-          cache: false
-      - run: bash ops/check.sh
-      - run: bash ops/native.sh "$ARCH"
+          cache: true
+          cache-dependency-path: platform/go.sum
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/zig-archive
+          key: zig-0.15.2-${{ runner.arch }}-${{ hashFiles('platform/verification/runtime.json') }}
+      - name: Build, validate distribution rights and smoke the exact image
+        run: bash ops/native.sh "$ARCH" release
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-      - name: Require target-specific distribution evidence
-        run: python3 -B ops/gate.py "image-$ARCH"
-      - name: Verify private channel and transfer tested image
+      - name: Seal the exact smoke-tested configuration and layers
         env:
-          LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
-          LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
-        run: python3 -I -B ops/push_image.py "$ARCH"
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          GOBIN: ${{ runner.temp }}/tools
+          GOSUMDB: sum.golang.org
+        run: |
+          go install filippo.io/age/cmd/age@v1.2.1
+          PATH="$GOBIN:$PATH" python3 -I -B ops/handoff.py seal "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sealed-${{ matrix.arch }}
+          path: ${{ runner.temp }}/verified/image.age
+          archive: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.arch }}
@@ -106,8 +113,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: ${{ runner.temp }}/verified
-      - name: Bind and verify both native manifest digests
+          name: amd64
+          path: ${{ runner.temp }}/verified/amd64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arm64
+          path: ${{ runner.temp }}/verified/arm64
+          digest-mismatch: error
+      - name: Read back the independently imported manifests, configs and index
         env:
           LANTERN_OCI_HOST: ${{ secrets.LANTERN_OCI_HOST }}
           LANTERN_OCI_PASSWORD: ${{ secrets.LANTERN_OCI_PASSWORD }}
@@ -136,18 +150,26 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.4'
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: ${{ runner.temp }}/verified
+          name: amd64
+          path: ${{ runner.temp }}/verified/amd64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arm64
+          path: ${{ runner.temp }}/verified/arm64
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: index
+          path: ${{ runner.temp }}/verified/index
+          digest-mismatch: error
       - name: Recheck deterministic ZIP and exact platform digests
         env:
           TZ: UTC
         run: |
-          (cd platform && npm ci --ignore-scripts --no-audit --no-fund && npm run check)
+          (cd platform && npm ci --ignore-scripts --no-audit --no-fund && node tools/plugin.mjs)
           python3 -B ops/gate.py plugin
       - name: Reconstruct approved index and public manifest without registry access
         run: python3 -I -B ops/github_release.py assemble

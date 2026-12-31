@@ -24,15 +24,15 @@ from release_check import (
     ENVIRONMENTS,
     OWNER_ID,
     ROOT,
-    check_approved_run,
     environment_ok,
     get,
     rules_ok,
 )
 
+from ci import CHECK_ID, evidence
+
 ACTIONS_APP = 15368
-CHECK_ID = 474570289
-CHECK_SHA = "5937c634e27d80daca395c322755b73c6d295f42ec162f8a6ba5136b1b528fc2"
+CHECK_SHA = "9f3d38feb101943a7d8002d7401c5df884914d7713cfdfabd6933ff961b6f340"
 
 
 def check_sources(api, commit):
@@ -44,15 +44,7 @@ def check_sources(api, commit):
             fetched[path] = api(path)
         return fetched[path]
 
-    require(check_approved_run(lookup, commit), "both native main checks must pass")
-    path = "/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=" + commit
-    run = max(lookup(path)["workflow_runs"], key=lambda x: x["run_number"])
-    require(
-        run["workflow_id"] == CHECK_ID
-        and run["status"] == "completed"
-        and run["repository"]["id"] == REPOSITORY_ID,
-        "unexpected workflow identity",
-    )
+    run = evidence(lookup, commit)
     jobs = lookup("/actions/runs/" + str(run["id"]) + "/jobs")["jobs"]
     response = api("/commits/" + commit + "/check-runs?filter=latest&per_page=100")
     checks = response["check_runs"]
@@ -66,6 +58,8 @@ def check_sources(api, commit):
     )
     observed = []
     for job in sorted(jobs, key=lambda x: x["name"]):
+        if job["name"] not in CONTEXTS:
+            continue
         rows = [r for r in checks if r["name"] == job["name"]]
         require(len(rows) == 1, "absent or duplicate check name")
         check = rows[0]

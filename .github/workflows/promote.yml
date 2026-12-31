@@ -87,7 +87,7 @@ jobs:
     needs: authorize
     runs-on: ubuntu-24.04
     environment: release-events
-    timeout-minutes: 10
+    timeout-minutes: 28
     permissions:
       contents: read
     steps:

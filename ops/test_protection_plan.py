@@ -11,29 +11,16 @@ from unittest.mock import patch
 from contract import REPO, REPOSITORY_ID, PROMOTE_WORKFLOW_ID, Refuse, canonical
 from protection_plan import ACTIONS_APP, CHECK_ID, initial_plan
 from release_check import OWNER_ID, ROOT, get
+from test_ci import fixture
 from test_release import SHA
 
 
 class ProtectionPlanTests(TestCase):
     def setUp(self):
         self.calls = []
-        self.runs = [
-            {
-                "head_sha": SHA,
-                "head_branch": "main",
-                "event": "push",
-                "status": "completed",
-                "conclusion": "success",
-                "workflow_id": CHECK_ID,
-                "id": 44,
-                "run_number": 7,
-                "run_attempt": 1,
-                "check_suite_id": 48,
-                "repository": {"id": REPOSITORY_ID},
-                "path": ".github/workflows/check.yml",
-            }
-        ]
-        self.jobs = []
+        ci = fixture(SHA)
+        self.runs = ci["/actions/workflows/check.yml/runs?branch=main&event=push&head_sha=" + SHA]["workflow_runs"]
+        self.jobs = ci["/actions/runs/44/jobs"]["jobs"]
         self.checks = []
         for n, (arch, runner) in enumerate(
             (("amd64", "ubuntu-24.04"), ("arm64", "ubuntu-24.04-arm")), 10
@@ -41,26 +28,6 @@ class ProtectionPlanTests(TestCase):
             context = f"verify ({arch}, {runner})"
             check_url = f"https://api.github.com/repos/{REPO}/check-runs/{n}"
             job_url = f"https://github.com/{REPO}/actions/runs/44/job/{n}"
-            self.jobs.append(
-                {
-                    "id": n,
-                    "run_id": 44,
-                    "run_attempt": 1,
-                    "name": context,
-                    "head_sha": SHA,
-                    "labels": [runner],
-                    "conclusion": "success",
-                    "check_run_url": check_url,
-                    "html_url": job_url,
-                    "steps": [
-                        {"name": "Run bash ops/check.sh", "conclusion": "success"},
-                        {
-                            "name": f'Run bash ops/native.sh "{arch}"',
-                            "conclusion": "success",
-                        },
-                    ],
-                }
-            )
             self.checks.append(
                 {
                     "id": n,
@@ -103,11 +70,11 @@ class ProtectionPlanTests(TestCase):
                 "state": "active",
             },
             "/actions/workflows/check.yml/runs?branch=main&event=push&head_sha="
-            + SHA: {"workflow_runs": self.runs},
+            + SHA: {"total_count": 1, "workflow_runs": self.runs},
             "/actions/workflows/check.yml/runs?event=pull_request&per_page=1": {
                 "total_count": 0
             },
-            "/actions/runs/44/jobs": {"jobs": self.jobs},
+            "/actions/runs/44/jobs": {"total_count": len(self.jobs), "jobs": self.jobs},
             "/commits/" + SHA + "/check-runs?filter=latest&per_page=100": {
                 "total_count": 2,
                 "check_runs": self.checks,

@@ -16,7 +16,7 @@ from github_release import (
 )
 from test_release import ROOT, RAW, V, SHA
 from test_registry import SimulatedRegistry, build_fixture
-from push_image import join, stage
+from push_image import join, records, stage
 
 
 class ProviderTests(TestCase):
@@ -67,8 +67,12 @@ class ProviderTests(TestCase):
                     registry.initialize_marker(registry.host)
                     for arch in ("amd64", "arm64"):
                         build_fixture(arch)
-                        stage(arch, registry, SHA, d / "verified")
+                        cfg, layers, _ = stage(arch, SHA, d / "verified")
+                        registry.publish(cfg, layers)
+                    registry.join(records(d / "verified", SHA))
+                    registry.writes.clear()
                     join(registry, SHA, d / "verified")
+                    self.assertFalse(registry.writes)
                     assemble()
                     images = {
                         a: json.loads((d / "verified" / a / "image.json").read_bytes())[

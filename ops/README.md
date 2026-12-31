@@ -10,8 +10,8 @@
 
 | 时点 | 运行内容 | 允许的影响 |
 | --- | --- | --- |
-| PR、主线变动、预发布标签 | [check.yml](../.github/workflows/check.yml) | 托管临时机只读检出，编译、隔离浏览器、原生两架构容器和合成接口测试，不使用生产凭据 |
-| 受保护的稳定标签 | [prepare.yml](../.github/workflows/prepare.yml) | 确认仓库 ID、主线祖先、精确 `vX.Y.Z` 与权利范围。复验最终容器，通过专用私有 OCI 端点传输已验镜像并生成双架构索引。核对三个独立构建输出的插件摘要一致，签发来源证明，将 `package.zip`、`release.json`、双架构物料清单和 `SHA256SUMS` 放入草稿。上传后读回五件附件的唯一 ID、大小和摘要，签发 `draft-assets.json` 的证明，不会自动把草稿改为公开 |
+| PR、主线变动、预发布标签 | [check.yml](../.github/workflows/check.yml) | 通用检查与双架构短验并行，主线[核验同树证据或补验](RELEASE.md)，不使用生产凭据 |
+| 受保护的稳定标签 | [prepare.yml](../.github/workflows/prepare.yml) | 确认仓库 ID、主线祖先、精确 `vX.Y.Z` 与权利范围。复验最终容器，使用[密封交接](OCI.md#受测镜像的密封交接)供主机拉取、本地入库和回读，再独立验收双架构索引。核对三个独立构建输出的插件摘要一致，签发来源证明，将 `package.zip`、`release.json`、双架构物料清单和 `SHA256SUMS` 放入草稿。上传后读回五件附件的唯一 ID、大小和摘要，签发 `draft-assets.json` 的证明，不会自动把草稿改为公开 |
 | 主人发布稳定版 | [promote.yml](../.github/workflows/promote.yml) | 只接收拥有者的 `published` 事件，要求受保护的稳定标签、对应主线提交的双架构 CI 成功及无密钥的自动晋级环境。排除草稿、预发布及其他来源。复核五件不可变附件、来源和草稿清单证明，为同样内容的 `promotion.json` 从独立工作流签发晋级证明。服务器不接收入站命令 |
 | 可选事件投递 | [deliver_event.py](deliver_event.py)、[event_packet.py](event_packet.py) | 仅由独立投递作业提交已签发事件，接收端按最终清单变化启动既有受限更新单元。未核准通道时保持关闭 |
 | 主机轮询 | [controller.py](controller.py)、[host.py](host.py) | 从已采纳版本起按 SemVer 选择下一条稳定版。复核 GitHub 仓库数字 ID、Release ID、标签实际指向的提交、附件 ID、大小、SHA-256 和两条受信工作流，再执行单实例升级 |
@@ -21,12 +21,12 @@
 
 ## 公开和私有边界
 
-自有部分采用 [MIT](../LICENSE)，版权与许可全文随插件 README 提供。源码已公开。正式发行时公开插件安装包，商店同步同一份 ZIP。私有镜像的检查项只覆盖已声明的自管渠道。工作流在传输前先验证专用私库的拒绝匿名策略和预置标记。跨作业仅传递摘要、索引与物料元数据。发行附件固定为 `package.zip`、`release.json`、两份 SBOM 和 `SHA256SUMS`，不得夹带镜像导出、运行目录、内部证据或审批原件。详见[交付范围](../review/channels.json)。
+自有部分采用 [MIT](../LICENSE)，版权与许可全文随插件 README 提供。源码已公开。正式发行时公开插件安装包，商店同步同一份 ZIP。私有镜像的检查项只覆盖已声明的自管渠道。接收主机在入库前验证专用私库的拒绝匿名策略和预置标记。托管原生作业只交付短期密文和必要元数据。发行附件固定为 `package.zip`、`release.json`、两份 SBOM 和 `SHA256SUMS`，不得夹带镜像导出、运行目录、内部证据或审批原件。详见[交付范围](../review/channels.json)。
 
 ## 首次接入前
 
 1. 核实[权利记录](../platform/MATERIALS.md)，按[单人发布与回退](RELEASE.md)保护主线、标签和环境，完成私库和五件附件的核验准备。保留 GitHub 默认只读权限。启用稳定发布前须再独立执行[只读预检](release_check.py)。
-2. 准备项目专用的 HTTPS OCI 仓库、独立发布和读取身份。上传只发生在受保护的 `private-package` 环境。两端均无公共注册表回退。私库不满足可见性、域名或容量要求时不得发版。
+2. 准备项目专用的 HTTPS OCI 仓库、独立发布和读取身份。镜像只由受信主机本地写入，`private-package` 的索引作业只读回验。两端均无公共注册表回退。私库不满足可见性、域名或容量要求时不得发版。
 3. 在 Linux AMD64 安装 Docker Engine、Compose、Python 3、支持 `--source-digest`、`--source-ref` 和 `--deny-self-hosted-runners` 的 GitHub CLI。用独立只读身份访问 GitHub 元数据和证明。私库用另一套只读身份，固定 `registry_host` 与受限 Docker 配置。不要把个人 GitHub 凭据当成镜像凭据。不要把 GitHub 或 Docker 配置挂进应用。使用固定目录 `/opt/lantern-update` 放置 `contract.py`、`github_release.py`、`controller.py`、[original.py](original.py)、`host.py` 和 [compose.yaml](compose.yaml)，仅 root 可改。按 [host.example.json](host.example.json) 在主机填 `/etc/lantern-update/host.json`。状态目录 `/var/lib/lantern-update` 由 root 独占，权限 `0700`。Docker 套接字拥有高权限，隔离服务、固定操作和本地审批是关键，禁止从外部直接调用控制命令。
 4. 首次认领前确定独立域名和根 HTTPS 地址。仅 Caddy 与灯台加入独立的内部桥接网络 `lantern_gateway`，在不冲突的专用网段为 Caddy 固定一个源 IPv4。Caddy 保留现有外部网络及 80/443。不得直接信任动态代理 IP 或整个网段。按 [Caddy 示例](Caddyfile.example) 设置真实域名、唯一协议头、主机名和禁缓存，关闭含完整访问链接、查询、Cookie 或正文的日志。Caddy 只读挂载 `/srv/lantern/gate`，文件是否存在控制维护开关。更新前检查保留路径 `/static/lantern-maintenance-probe` 在关闭时返回带维护标志的 503，开放后返回 404，不使用可能已分配给用户的 `/maintenance-probe`。新建站点也不再允许占用就绪名称 `readyz`。应用不发布 8844 到宿主。当前按直接来源 IP 限速，代理后同类请求可能共用额度，须在隔离代理环境验证流量和管理止损。
 5. 以下第 5 至 7 项仅供默认备份模式。一次性准备互不重叠的 `/srv/lantern/data`、`/srv/lantern/guard`、`/srv/lantern/backups`，属主 `10001:10001`、权限 `0700`。分别保存业务和对象、独立连续性证据与密钥、加密备份。另将授权的独立保护存储挂到 `/mnt/lantern-recovery`，不接受同一设备的普通目录。控制程序复制已校验的加密点并回读 SHA-256。每次采纳或升级都从独立挂载重新取回，在禁网临时目录中用只读密钥挂载验证新服务能解密并隔离导入，再以新旧程序分别检查新卷。不会把备份覆盖到在用卷。不同设备号不能证明异地性，还须核实实际故障域、保留期限、独立密钥保管及隔离恢复。认领材料仅由主人通过受保护的主机路径处理。

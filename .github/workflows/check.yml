@@ -1,4 +1,5 @@
 name: Review and native smoke
+run-name: CI ${{ github.base_ref || github.ref_name }} ${{ github.event.pull_request.base.sha || github.sha }}
 on:
   pull_request:
   push:
@@ -6,14 +7,45 @@ on:
     tags: ['v*-*']
 permissions:
   contents: read
+concurrency:
+  group: lantern-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  verify:
+  evidence:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      reuse: ${{ steps.proof.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify merge parents and reviewed PR
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ops/ci.py merge
+      - name: Record same tree
+        if: steps.proof.outputs.reuse == 'true'
+        run: echo 'Verified PR results apply to this exact merge.'
+  test:
+    needs: evidence
+    if: >-
+      always() && !cancelled() && (needs.evidence.result == 'skipped' ||
+      (needs.evidence.result == 'success' && needs.evidence.outputs.reuse == 'false'))
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {arch: amd64, host: ubuntu-24.04}
-          - {arch: arm64, host: ubuntu-24.04-arm}
+          - {kind: common, host: ubuntu-24.04}
+          - {kind: amd64, host: ubuntu-24.04}
+          - {kind: arm64, host: ubuntu-24.04-arm}
+    name: test ${{ matrix.kind }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 25
     env:
@@ -24,16 +56,65 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
+      - name: Compare the actual PR checkout
+        if: github.event_name == 'pull_request' && matrix.kind == 'common'
+        id: checkout
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] &&
+             [ "$(git show -s --format=%P HEAD)" = "$BASE $HEAD_SHA" ] &&
+             [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$HEAD_SHA^{tree}")" ]; then
+            echo same=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Confirm tested PR tree
+        if: steps.checkout.outputs.same == 'true'
+        run: echo 'Test merge matches the PR head tree.'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.13.1'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.27.4'
-          cache: false
-      - run: bash ops/check.sh
-      - run: bash ops/native.sh "${{ matrix.arch }}"
+          cache: true
+          cache-dependency-path: platform/go.sum
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: matrix.kind != 'common'
+        with:
+          path: ${{ runner.temp }}/zig-archive
+          key: zig-0.15.2-${{ runner.arch }}-${{ hashFiles('platform/verification/runtime.json') }}
+      - name: Common suite
+        if: matrix.kind == 'common'
+        run: bash ops/check.sh
+      - name: Native image and smoke
+        if: matrix.kind != 'common'
+        run: bash ops/native.sh "${{ matrix.kind }}"
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+  # Both protected checks must fail if any matrix leg failed or was cancelled.
+  verify:
+    needs: [evidence, test]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, host: ubuntu-24.04}
+          - {arch: arm64, host: ubuntu-24.04-arm}
+    name: verify (${{ matrix.arch }}, ${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 2
+    steps:
+      - name: Require verified tree
+        if: always()
+        env:
+          VERIFIED: >-
+            ${{ (
+            (needs.evidence.result == 'success' && needs.evidence.outputs.reuse == 'true' && needs.test.result == 'skipped') ||
+            (needs.test.result == 'success' && (needs.evidence.result == 'skipped' ||
+            (needs.evidence.result == 'success' && needs.evidence.outputs.reuse == 'false')))) }}
+        run: test "$VERIFIED" = true
