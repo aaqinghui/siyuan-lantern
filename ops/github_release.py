@@ -1,6 +1,7 @@
 """Only fetch from the configured repository. No downloaded scripts or latest URLs."""
 
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -72,7 +73,10 @@ class Github:
     def fetch(self, release_id):
         return self._fetch(release_id, draft=False)
 
-    def _fetch(self, release_id, *, draft):
+    def snapshot(self, release_id):
+        return self._fetch(release_id, draft=False, snapshot=True)
+
+    def _fetch(self, release_id, *, draft, snapshot=False):
         require(type(release_id) is int and release_id > 0, "release number")
         release = self.api("releases/" + str(release_id))
         require(release["id"] == release_id, "wrong release id")
@@ -111,27 +115,24 @@ class Github:
             )
             return result
 
-        raw = asset("release.json", 65536)
-        package = asset("package.zip", MAX_ZIP)
-        extra = {
-            name: asset(name, 1 << 20)
-            for name in ASSETS - {"release.json", "package.zip"}
-        }
+        # Independent bounded GETs. Validate all five before making a receipt.
+        limits = {name: 1 << 20 for name in sorted(ASSETS)}
+        limits.update({"release.json": 65536, "package.zip": MAX_ZIP})
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            extra = dict(zip(limits, pool.map(asset, limits, limits.values())))
+        raw, package = extra.pop("release.json"), extra.pop("package.zip")
         meta, receipt = release_record(
             release, commit, raw, package, extra, draft=draft
         )
-        return meta, raw, package, receipt
+        bundle = meta, raw, package, receipt
+        if snapshot:
+            require(not draft, "only immutable releases can supply event bytes")
+            return bundle, {"release.json": raw, "package.zip": package, **extra}
+        return bundle
 
     def verify(self, meta, raw, package, receipt, promoted=True):
         with tempfile.TemporaryDirectory() as d:
-            for name, data, workflow in (
-                ("release.json", raw, "prepare"),
-                ("package.zip", package, "prepare"),
-                ("draft-assets.json", receipt, "prepare"),
-                ("promotion.json", receipt, "promote"),
-            ):
-                if workflow == "promote" and not promoted:
-                    continue
+            def verify_one(name, data, workflow):
                 f = Path(d, name)
                 f.write_bytes(data)
                 run(
@@ -149,6 +150,15 @@ class Github:
                     meta["commit"],
                     "--deny-self-hosted-runners",
                 )
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                checks = [pool.submit(verify_one, name, data, "prepare")
+                          for name, data in (("release.json", raw), ("package.zip", package),
+                                             ("draft-assets.json", receipt))]
+                for check in checks:
+                    check.result()
+            if promoted:
+                verify_one("promotion.json", receipt, "promote")
 
     def receipt_count(self, receipt):
         # The preparation and promotion sign the same bytes, using different
@@ -546,7 +556,7 @@ def draft_receipt():
     (target / "draft-assets.json").write_bytes(record)
 
 
-def verify_candidate(release_id, expected_commit, *, draft):
+def verify_candidate(release_id, expected_commit, *, draft, imported=None):
     """Owner's read-only check before publication or after the second attestation."""
     require(re.fullmatch(COMMIT, expected_commit), "invalid reviewed commit")
     gh = Github()
@@ -564,6 +574,11 @@ def verify_candidate(release_id, expected_commit, *, draft):
         and args[0]["version"] == parse_json(local.read_bytes())["version"],
         "wrong candidate commit or version",
     )
+    if imported is not None:
+        require(imported.get("readback") is True and imported["commit"] == expected_commit
+                and args[0]["sha256"] == imported["package"]
+                and args[0]["index"] == imported["index"] and args[0]["images"] == imported["images"],
+                "draft does not match independent import")
     if draft:
         from release_check import authorized_environment
 

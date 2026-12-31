@@ -190,6 +190,9 @@ class ProviderTests(TestCase):
                             verify_candidate(101, "b" * 40, draft=True)
                         with self.assertRaises(Refuse):
                             verify_candidate(101, SHA, draft=False)
+                        with self.assertRaises(Refuse):
+                            verify_candidate(101, SHA, draft=True, imported=dict(
+                                readback=True, commit=SHA, package="0"*64))
                         first = verify_candidate(101, SHA, draft=True)
                         self.assertEqual(len(verified), 3)
                         verified.clear()

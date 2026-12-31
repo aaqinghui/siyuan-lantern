@@ -52,6 +52,9 @@ def fixture(commit=MERGE, *, pr=False, reuse=True):
             jobs[-1]["steps"].append(dict(name="Confirm tested PR tree", conclusion="success"))
         for arch, host in HOSTS.items():
             add("test " + arch, host, "Native image and smoke")
+        for job in jobs:
+            if job["name"].startswith("test "):
+                job["steps"].append(dict(name="Verify checkout and execution inputs", conclusion="success"))
     return {
         (PR if pr else MAIN) + commit: {"total_count": 1, "workflow_runs": [run]},
         "/actions/runs/44/jobs": {"total_count": len(jobs), "jobs": jobs},
@@ -83,7 +86,7 @@ class PredecessorTests(TestCase):
         gh.api.side_effect = lambda path: remote if path == "releases/1" else data["/" + path]
         receipt = canonical({"assets": {name: {"id": 1} for name in ASSETS}})
         bundle = (dict(version=version, commit=commit), b"manifest", b"zip", receipt)
-        gh.fetch.return_value = bundle
+        gh.snapshot.return_value = bundle, {name: b"asset" for name in ASSETS}
         gh.receipt_count.return_value = 2
         with (patch("deliver_event.run", return_value=b"asset"),
               patch("deliver_event.proofs", return_value="proof"),
@@ -147,8 +150,9 @@ class CI(TestCase):
                 with self.assertRaises(Refuse):
                     self.match()
         common = next(j for j in self.jobs if j["name"] == "test common")
-        with patch.dict(common["steps"][-1], conclusion="skipped"), self.assertRaises(Refuse):
-            self.match()
+        for step in common["steps"][1:]:
+            with patch.dict(step, conclusion="skipped"), self.assertRaises(Refuse):
+                self.match()
         for job in self.jobs:
             for target, values in (
                 (job, {"labels": ["self-hosted"]}), (job, {"run_id": 99}),

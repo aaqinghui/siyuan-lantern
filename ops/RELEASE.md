@@ -2,6 +2,8 @@
 
 适用于 `aaqinghui/siyuan-lantern`。2026-12-31 复核。首次启用前先看[当前验收范围](../platform/ACCEPTANCE.md)。只有项目拥有者确认了独立评审结果，才可启用正式流程。
 
+后续本地候选的实测、预热开关与交接方法见[发布耗时与启用记录](SPEED.md)。
+
 ## 同一代码树的检查次数与迁移
 
 下表按 [检查工作流](../.github/workflows/check.yml) 和 [准备工作流](../.github/workflows/prepare.yml) 的调用点计数。原流程在 PR、主线、稳定标签分别运行 `ops/check.sh` 两次、两次、三次，草稿另跑一次 `npm run check`。新流程正常路径合计一次通用全套，另有两轮双架构原生短验。下表不含人为重复触发，时间取决于排队、审批和下载。

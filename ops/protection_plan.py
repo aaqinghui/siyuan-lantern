@@ -32,7 +32,8 @@ from release_check import (
 from ci import CHECK_ID, evidence
 
 ACTIONS_APP = 15368
-CHECK_SHA = "9f3d38feb101943a7d8002d7401c5df884914d7713cfdfabd6933ff961b6f340"
+CHECK_SHA = "881e60096722e66ee43207c00b21fb2365b43cb0736ca027a1379ccd5a32ddac"
+TOOLS_SHA = "fc6e873cb4537d47107bdfe940e2d5cc91693722b9e8c8a82401058db263216b"
 
 
 def check_sources(api, commit):
@@ -132,7 +133,8 @@ def initial_plan(commit, api=get):
     ]
     require(methods, "no PR merge method enabled")
     require(
-        sha(checked_file(api, commit, ".github/workflows/check.yml")) == CHECK_SHA,
+        sha(checked_file(api, commit, ".github/workflows/check.yml")) == CHECK_SHA
+        and sha(checked_file(api, commit, ".github/actions/dependencies/action.yml")) == TOOLS_SHA,
         "review the PR trigger, filters and matrix again",
     )
     profile = parse_json(checked_file(api, commit, "ops/github-profile.json"))
@@ -258,6 +260,7 @@ def initial_plan(commit, api=get):
         },
         "check_sources": sources,
         "reviewed_check_workflow_sha256": CHECK_SHA,
+        "reviewed_dependency_action_sha256": TOOLS_SHA,
         "proposed_only": changes,
         "manual": [
             "verify accepted owner-only tag creation exception",

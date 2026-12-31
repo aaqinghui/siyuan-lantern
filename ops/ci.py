@@ -122,6 +122,8 @@ def evidence(api, commit, base=None, *, predecessor=None):
         for arch, host in HOSTS.items():
             expected.add("test " + arch)
             passed("test " + arch, host, "Native image and smoke")
+        for kind, host in {"common": HOSTS["amd64"], **HOSTS}.items():
+            passed("test " + kind, host, "Verify checkout and execution inputs")
     require(set(active) == expected, "unexpected CI jobs")
     return run
 
@@ -160,6 +162,15 @@ if __name__ == "__main__":
     from release_check import get
 
     commit = os.environ["GITHUB_SHA"]
+    # The exact checkout binds permissions, toolchain declarations and all dependency locks.
+    from gate import source
+    from protection_plan import CHECK_SHA, TOOLS_SHA
+    from contract import sha
+    require(git("rev-parse", "HEAD") == commit and not git("status", "--porcelain")
+            and sha(Path(".github/workflows/check.yml").read_bytes()) == CHECK_SHA
+            and sha(Path(".github/actions/dependencies/action.yml").read_bytes()) == TOOLS_SHA,
+            "unreviewed CI configuration")
+    source()
     if sys.argv[1:] == ["merge"]:
         try:
             reuse = matching_pr(get, commit)

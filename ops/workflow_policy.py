@@ -190,6 +190,7 @@ def promotion(doc):
             "with": {
                 "artifact-ids": "${{ needs.authorize.outputs.event_id }}",
                 "merge-multiple": "true",
+                "digest-mismatch": "error",
                 "path": "${{ runner.temp }}",
             },
         },
@@ -271,6 +272,20 @@ def others(check, prepare, archive):
             "draft": (DRAFT, "release-draft"),
         },
     )
+    draft = prepare["jobs"]["draft"]
+    require(draft["needs"] == "index" and prepare["jobs"]["index"]["needs"] == "image"
+            and prepare["jobs"]["image"]["needs"] == "check", "missing protected dependency")
+    steps = draft["steps"]
+    commands = [step.get("run", "") for step in steps]
+    positions = [commands.index("python3 -I -B ops/draft_candidate.py " + mode)
+                 if "python3 -I -B ops/draft_candidate.py " + mode in commands else -1
+                 for mode in ("prepare", "reserve")]
+    publications = [i for i, cmd in enumerate(commands) if "gh release create" in cmd]
+    require(positions[0] >= 0 and positions[1] == positions[0] + 2
+            and "actions/attest@" in steps[positions[0]+1].get("uses", "")
+            and publications == [positions[1]+1]
+            and all("if" not in s and "continue-on-error" not in s for s in steps),
+            "draft must attest and recheck before its single upload")
     no_secrets({k: v for k, v in prepare.items() if k != "jobs"})
     temp = "${{ runner.temp }}/verified/"
     arch = "${{ matrix.arch }}"

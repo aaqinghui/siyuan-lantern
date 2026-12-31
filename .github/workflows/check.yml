@@ -72,21 +72,23 @@ jobs:
       - name: Confirm tested PR tree
         if: steps.checkout.outputs.same == 'true'
         run: echo 'Test merge matches the PR head tree.'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/dependencies
         with:
-          node-version: '26.13.1'
-          cache: npm
-          cache-dependency-path: platform/package-lock.json
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+          role: ${{ matrix.kind }}
+      - name: Resolve reviewed browser environment
+        id: browser
+        if: matrix.kind == 'common'
+        run: python3 -I -B ops/browser.py select
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.kind == 'common' && steps.browser.outputs.archive != ''
         with:
-          go-version: '1.27.4'
-          cache: true
-          cache-dependency-path: platform/go.sum
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: matrix.kind != 'common'
+          path: ${{ runner.temp }}/lantern-browser.tar
+          key: lantern-browser-v1-${{ steps.browser.outputs.archive }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.kind == 'common' && steps.browser.outputs.archive == ''
         with:
-          path: ${{ runner.temp }}/zig-archive
-          key: zig-0.15.2-${{ runner.arch }}-${{ hashFiles('platform/verification/runtime.json') }}
+          path: ~/.cache/ms-playwright
+          key: playwright-noble-${{ runner.arch }}-v1-${{ hashFiles('platform/package-lock.json', 'ops/browser.py') }}
       - name: Common suite
         if: matrix.kind == 'common'
         run: bash ops/check.sh
@@ -95,6 +97,19 @@ jobs:
         run: bash ops/native.sh "${{ matrix.kind }}"
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      - name: Verify checkout and execution inputs
+        env:
+          HOSTED: ${{ runner.environment }}
+          EXPECTED: ${{ matrix.kind }}
+        run: |
+          test "$HOSTED" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code --quiet HEAD --
+          test "$(node -v)" = v26.13.1
+          test "$(npm -v)" = 11.20.0
+          test "$(go env GOVERSION)" = go1.27.4
+          if [ "$EXPECTED" = arm64 ]; then test "$(uname -m)" = aarch64; else test "$(uname -m)" = x86_64; fi
+          python3 -I -B ops/gate.py review
   # Both protected checks must fail if any matrix leg failed or was cancelled.
   verify:
     needs: [evidence, test]

@@ -30,9 +30,26 @@ zig="$root/zig-$cpu-linux-0.15.2/zig"
   cmp "$(dirname "$zig")/LICENSE" verification/NOTICE-zig.txt
 ) & toolchain=$!
 (go mod download && go mod verify) & modules=$!
-npm ci --no-fund --no-audit --ignore-scripts
+if [ "${2:-}" = warm ]; then
+  test "$GITHUB_EVENT_NAME" = workflow_dispatch
+  test "$GITHUB_REF" = refs/heads/main
+  wait "$modules"
+  wait "$toolchain"
+  exit 0
+fi
+if [ "${2:-}" = release ]; then
+  # Different output directory from the service. Never seal until both finish.
+  (GOBIN="$RUNNER_TEMP/tools" GOSUMDB=sum.golang.org go install filippo.io/age/cmd/age@v1.2.1) & age_build=$!
+fi
+npm ci --prefer-offline --no-fund --no-audit --ignore-scripts
 stage=assets
-npm run build
+# Review images contain only admin assets. The common job owns the tested ZIP.
+# Protected native jobs still independently derive and check both ZIP hashes.
+if [ "${2:-}" = release ]; then
+  npm run build & assets=$!
+else
+  ./node_modules/.bin/vite build & assets=$!
+fi
 stage=go-modules
 wait "$modules"
 stage=zig
@@ -48,6 +65,8 @@ go run tools/notices.go linux "$arch" "$out/NOTICE-go.txt"
 # Check the service actually linked for this image, without a second Go build.
 cp "$out/lantern" lantern
 cp "$out/NOTICE-go.txt" artifacts/NOTICE-go.txt
+stage=assets
+wait "$assets"
 stage=image
 python3 -B tools/runtime_image.py prepare "$arch" "$out"
 docker build --network=none --provenance=false --platform "linux/$arch" -t "lantern:ready-$arch" "$out"
@@ -74,3 +93,7 @@ stage=export
 tested_id="$(python3 -I -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"])' "$root/metrics.json")"
 printf '%s\n%s\n' "$verified_sha" "$tested_id" > "artifacts/tested-$arch.sha256"
 (cd .. && python3 -I -B ops/push_image.py check-export "$arch")
+if [ "${2:-}" = release ]; then
+  stage=age
+  wait "$age_build"
+fi

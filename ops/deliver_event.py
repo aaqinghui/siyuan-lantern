@@ -1,4 +1,5 @@
 """Actions-only packaging and scoped transport. No server credential in the signing job."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
@@ -43,7 +44,7 @@ def proofs(data):
 
 def collect(gh, rid, *, predecessor=None):
     remote = gh.api("releases/" + str(rid))
-    bundle = gh.fetch(rid)
+    bundle, files = gh.snapshot(rid)
     gh.verify(*bundle)
     meta, raw, package, receipt = bundle
     require(gh.receipt_count(receipt) >= 2, "missing promotion")
@@ -51,13 +52,15 @@ def collect(gh, rid, *, predecessor=None):
     evidence(lambda x: gh.api(x.lstrip("/")), meta["commit"], predecessor=predecessor)
     release = {k: remote[k] for k in ("id", "tag_name", "draft", "prerelease", "published_at", "immutable")}
     release["assets"] = [{k: a[k] for k in ("name", "size", "digest", "id", "state")} for a in remote["assets"]]
-    files = {"release.json": raw, "package.zip": package}
-    for name in sorted(ASSETS - set(files)):
-        ident = parse_json(receipt)["assets"][name]["id"]
-        files[name] = run("gh", "api", "-H", "Accept: application/octet-stream",
-                          "repos/" + REPO + "/releases/assets/" + str(ident))
-    row = dict(commit=meta["commit"], release=release, files={k: packet.encode(v) for k, v in files.items()},
-               proofs={"manifest": proofs(raw), "zip": proofs(package), "receipt": proofs(receipt)})
+    # The independently fetched metadata above is reconciled with all five
+    # verified bytes again by packet.release. Never reuse a mutable draft.
+    require(set(files) == ASSETS, "incomplete immutable release")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        bundles = {key: pool.submit(proofs, data)
+                   for key, data in (("manifest", raw), ("zip", package), ("receipt", receipt))}
+        row = dict(commit=meta["commit"], release=release,
+                   files={k: packet.encode(v) for k, v in files.items()},
+                   proofs={k: v.result() for k, v in bundles.items()})
     require(packet.release(row) == bundle, "changed release during collection")
     return row
 
@@ -67,11 +70,19 @@ def stage():
     gh = Github()
     require(gh.api("")["id"] == REPOSITORY_ID and gh.api("actions/runs/" + str(run_id))["workflow_id"]
             == PROMOTE_WORKFLOW_ID, "unexpected workflow")
-    current = collect(gh, rid)
+    # Read-only, after promotion. The reviewed predecessor is only a hint
+    # until the signed current manifest confirms it. No writes before join.
+    previous = parse_json(Path("review/compatibility.json").read_bytes())["previous"]
+    from contract import version
+    version(previous)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        latest = pool.submit(collect, gh, rid)
+        older = gh.api("releases/tags/v" + previous)
+        prior = pool.submit(collect, gh, older["id"], predecessor=previous)
+        current, before = latest.result(), prior.result()
     meta = packet.release(current)[0]
-    require(meta["commit"] == commit and gh.pending(meta["previous"]) == rid, "queue changed")
-    older = gh.api("releases/tags/v" + meta["previous"])
-    before = collect(gh, older["id"], predecessor=meta["previous"])
+    require(meta["commit"] == commit and meta["previous"] == previous
+            and gh.pending(previous) == rid, "queue changed")
     require(gh.api("compare/" + before["commit"] + "..." + commit)["status"] == "ahead",
             "unrelated predecessor")
     pair = [before, current]

@@ -1,0 +1,183 @@
+name: Bounded parallel verification
+on:
+  push:
+    branches: ['ci/lantern-r18-20270101-711d']
+permissions:
+  contents: read
+env:
+  TZ: UTC
+  GOTOOLCHAIN: local
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  native:
+    if: >-
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
+      github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
+      github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
+      github.event.created && !github.event.forced &&
+      !github.event.deleted && github.run_attempt == '1'
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, host: ubuntu-24.04}
+          - {arch: arm64, host: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/gate.py review
+      - uses: ./.github/actions/dependencies
+        with:
+          role: native
+      - name: Native image and smoke
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          NODE_OPTIONS: --import=${{ github.workspace }}/ops/trial_count.mjs
+        run: bash ops/native.sh "${{ matrix.arch }}"
+      - name: Require no unused ZIP
+        run: |
+          test ! -e "$RUNNER_TEMP/trial-zip-builds"
+          test ! -e platform/package.zip
+          test -s platform/dist/admin/index.html
+          echo "Native ZIP builds 0"
+      - name: Verify checkout and execution inputs
+        env:
+          HOSTED: ${{ runner.environment }}
+          EXPECTED: ${{ matrix.arch }}
+        run: |
+          test "$HOSTED" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code --quiet HEAD --
+          test "$(node -v)" = v26.13.1
+          test "$(npm -v)" = 11.20.0
+          test "$(go env GOVERSION)" = go1.27.4
+          if [ "$EXPECTED" = arm64 ]; then test "$(uname -m)" = aarch64; else test "$(uname -m)" = x86_64; fi
+          python3 -I -B ops/gate.py review
+  seed:
+    if: >-
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
+      github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
+      github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
+      github.event.created && !github.event.forced &&
+      !github.event.deleted && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      archive: ${{ steps.build.outputs.archive }}
+      image: ${{ steps.build.outputs.image }}
+      inputs: ${{ steps.build.outputs.inputs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/gate.py review
+      - uses: ./.github/actions/dependencies
+        with:
+          role: common
+      - name: Check Node runtime libraries and versions before preheating
+        run: python3 -I -B ops/browser.py node-probe
+      - name: Download public dependencies and verify locks
+        working-directory: platform
+        run: |
+          go mod download
+          go mod verify
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and probe browser environment alongside compiler warmup
+        id: build
+        run: |
+          (
+            set -e
+            cd platform
+            start=$SECONDS
+            go list -deps -export ./... >/dev/null
+            go build -buildvcs=false -tags sqlite_fts5 -trimpath -o "$RUNNER_TEMP/service" .
+            go test -c -race -tags sqlite_fts5 -o "$RUNNER_TEMP/race" .
+            echo "Compiler preheat $((SECONDS-start))s"
+          ) & compiler=$!
+          python3 -I -B ops/browser.py build
+          wait "$compiler"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/lantern-browser.tar
+          key: isolated-${{ github.run_id }}-browser-${{ steps.build.outputs.archive }}
+  common:
+    needs: seed
+    if: >-
+      success() && needs.seed.result == 'success' &&
+      github.repository == 'aaqinghui/siyuan-lantern' &&
+      github.repository_id == '1518319622' && github.event.sender.id == 152708106 &&
+      github.actor == 'aaqinghui' && github.triggering_actor == github.actor &&
+      github.ref == 'refs/heads/ci/lantern-r18-20270101-711d' &&
+      github.event.created && !github.event.forced &&
+      !github.event.deleted && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TRIAL_ARCHIVE: ${{ needs.seed.outputs.archive }}
+      TRIAL_IMAGE: ${{ needs.seed.outputs.image }}
+      TRIAL_INPUTS: ${{ needs.seed.outputs.inputs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -B ops/gate.py review
+      - uses: ./.github/actions/dependencies
+        with:
+          role: common
+      - name: Restore exact run-scoped browser archive
+        id: restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          fail-on-cache-miss: true
+          path: ${{ runner.temp }}/lantern-browser.tar
+          key: isolated-${{ github.run_id }}-browser-${{ env.TRIAL_ARCHIVE }}
+      - name: Common suite
+        env:
+          TRIAL_REQUIRE_IMAGE: '1'
+          NODE_OPTIONS: --import=${{ github.workspace }}/ops/trial_count.mjs
+        run: |
+          test -n "$TRIAL_ARCHIVE"
+          test -n "$TRIAL_IMAGE"
+          test -n "$TRIAL_INPUTS"
+          test -f "$RUNNER_TEMP/lantern-browser.tar"
+          python3 -I -B -c 'import os,json,pathlib; pathlib.Path(os.environ["RUNNER_TEMP"],"trial-browser.json").write_text(json.dumps({k:os.environ["TRIAL_"+k.upper()] for k in ("inputs","image","archive")}))'
+          bash ops/check.sh
+      - name: Require exact cache hit and actual container use
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          test "$HIT" = true
+          test -n "$TRIAL_IMAGE"
+          test "$(cat "$RUNNER_TEMP/lantern-browser.mode")" = "$TRIAL_IMAGE"
+      - name: Require one tested ZIP and exercise synthetic handoff
+        run: |
+          test "$(wc -l < "$RUNNER_TEMP/trial-zip-builds")" -eq 1
+          test -s platform/package.zip
+          echo "Common ZIP builds 1"
+          python3 -I -B ops/trial_handoff.py
+      - name: Verify checkout and execution inputs
+        env:
+          HOSTED: ${{ runner.environment }}
+          EXPECTED: common
+        run: |
+          test "$HOSTED" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code --quiet HEAD --
+          test "$(node -v)" = v26.13.1
+          test "$(npm -v)" = 11.20.0
+          test "$(go env GOVERSION)" = go1.27.4
+          if [ "$EXPECTED" = arm64 ]; then test "$(uname -m)" = aarch64; else test "$(uname -m)" = x86_64; fi
+          python3 -I -B ops/gate.py review
+      - name: Exercise damaged archive cold installation and launch both browsers
+        run: |
+          test -s "$RUNNER_TEMP/lantern-browser.mode"
+          printf '%s' 'invalid-archive' > "$RUNNER_TEMP/lantern-browser.tar"
+          python3 -I -B ops/browser.py prepare
+          test ! -s "$RUNNER_TEMP/lantern-browser.mode"
+          cd platform
+          node -e 'const p = require("playwright"); (async () => {for (const b of [p.chromium,p.webkit]) {const x=await b.launch(); console.log(b.name(),x.version()); await x.close()}})().catch(()=>process.exit(1))'
